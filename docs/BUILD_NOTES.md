@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 2A (done 21 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 2B part 1: validation (done 24 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 ---
@@ -12,7 +12,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 |---|---|---|
 | 1 | Project skeleton + `GET /health` | ✅ |
 | 2A | Movies CRUD with layers (in memory) | ✅ |
-| 2B | Request validation, then Shows API | ⏭️ next |
+| 2B | Request validation ✅, then Shows API ⏭️ | in progress |
 | 3 | PostgreSQL + JPA (swap only the repository) | |
 | 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
 | 5 | Seat booking: transactions, concurrency, locking | |
@@ -343,10 +343,124 @@ public class GlobalExceptionHandler {
 
 ---
 
-## 8. Next: Stage 2B
+## 8. Stage 2B part 1: request validation (done 24 Dec 2026)
 
-1. **Validation:**
-   - `spring-boot-starter-validation`, with `@NotBlank` / `@Positive` on `MovieRequest` and `@Valid` in the controller.
-   - A handler that returns `400` listing **each bad field**.
-   - `int durationMinutes` → `Integer`, so "missing" and "zero" can be told apart with a clear message.
-2. **Shows API:** a Show belongs to a Movie, so this is the first relationship between two resources. We'll decide the URL shape (`/movies/{id}/shows` vs `/shows?movieId=`) and how to store time (`LocalDateTime` vs `Instant`).
+**Problem:** the API accepted bad data. `{"title":"   ","durationMinutes":-5}` got `201`, and `{"title":"Dune"}` got a vague `400 "Bad Request"` that didn't say which field was wrong.
+
+### 8.1 Where should validation happen?
+
+| Where | Catches | Weakness |
+|---|---|---|
+| **API edge (request DTO)** ← this step | missing or blank fields, ranges, before any code runs | only checks the shape of one request |
+| **Service** | business rules ("show time in the future", "no overlapping shows on a screen") | runs after the request was accepted |
+| **Database** (NOT NULL, UNIQUE, CHECK) | the last safety net, even for buggy code or manual SQL | ugly errors, found late |
+
+Real systems use **all three**: edge now, service rules with Shows, database constraints in Stage 3.
+
+**Big benefit of checking at the edge:** a bad request is rejected **before** the service runs, so nothing is half-changed. A failed `PUT /movies/1` left Dune untouched: all or nothing.
+
+### 8.2 How `@Valid` works
+
+1. Jackson turns the JSON into a `MovieRequest`.
+2. `@Valid` on the parameter makes Spring run the **validator** on every annotation in the record.
+3. Any failure → `MethodArgumentNotValidException`, and **the controller method never runs**.
+4. `GlobalExceptionHandler` turns it into a 400 that lists each bad field.
+
+- **Jakarta Bean Validation** = the spec (the annotations).
+- **Hibernate Validator** = the implementation that runs them (brought in by `spring-boot-starter-validation`).
+- Validation is a separate starter: Boot took it out of the web starter (2.3) to keep apps that don't need it smaller.
+
+### 8.3 The code
+
+**[MovieRequest](../src/main/java/com/lakshya/bms/dto/MovieRequest.java)**: the rules live on the request DTO.
+
+```java
+@NotBlank(message = "title is required")
+@Size(max = 200, message = "title must be at most 200 characters")
+String title,
+...
+@NotNull(message = "durationMinutes is required")
+@Positive(message = "durationMinutes must be greater than 0")
+@Max(value = 600, message = "durationMinutes must be at most 600")
+Integer durationMinutes,
+```
+
+- `@NotNull` rejects only `null`. `@NotEmpty` also rejects `""`. **`@NotBlank`** also rejects `"   "`: use it for text.
+- **`int` → `Integer`:** an `int` can't be null, so "missing" couldn't be reported clearly (Jackson 3 just failed). An `Integer` can be null, so `@NotNull` gives a clear message. `Movie.java` didn't change: Java converts `Integer` to `int` automatically (**unboxing**).
+- `@Size`/`@Max` limits stop absurd input (a 1 MB title). The database column will get the same limit in Stage 3.
+
+**[MovieController](../src/main/java/com/lakshya/bms/controller/MovieController.java)**: `@Valid @RequestBody` on `create` and `update`. **The annotations do nothing without `@Valid`.**
+
+**[ErrorResponse](../src/main/java/com/lakshya/bms/dto/ErrorResponse.java)**: one error format for all errors, `(status, message, errors)`. A second constructor `(status, message)` keeps the 404 code unchanged.
+- *Tradeoff:* a 404 now shows `"errors":{}`. You could hide empty fields with `@JsonInclude`.
+- *Industry alternative:* Spring's built-in **`ProblemDetail`** (the RFC 9457 standard). Our own version is for learning; we may switch in Stage 8.
+
+**[GlobalExceptionHandler](../src/main/java/com/lakshya/bms/exception/GlobalExceptionHandler.java)**: two new handlers.
+
+| Exception | When | Response |
+|---|---|---|
+| `MethodArgumentNotValidException` | JSON is fine but breaks a rule | 400 + every bad field |
+| `HttpMessageNotReadableException` | broken JSON, no body, `"abc"` for a number. Jackson fails **before** validation | 400 + a plain message |
+
+- **Plain message for unreadable JSON:** Jackson's real error text shows Java class names. Don't leak internals to clients; log them on the server instead.
+- **`putIfAbsent`:** one message per field even when two rules fail. *Tradeoff:* a list of `{field, message}` would keep all of them.
+- **400 vs 422:** some APIs use `422 Unprocessable Content` for "valid JSON, broken rules". Spring and most APIs use 400. Be consistent.
+
+### 8.4 Verified results (24 Dec 2026)
+
+| Request | Result |
+|---|---|
+| Valid POST | `201` |
+| `{"title":"Dune"}` | `400`, 3 errors: language, genre, durationMinutes |
+| Blank title + `-5` | `400`: `title is required`, `must be greater than 0` |
+| `"durationMinutes":"abc"` | `400` "Request body is missing or is not valid JSON" |
+| PUT with `""` title and `700` | `400`: `title is required`, `at most 600`. Movie 1 unchanged |
+
+### 8.5 Things noticed while testing
+
+- **The error order changes between runs.** The same request gave `language, genre, ...` then `durationMinutes, language, ...`. Hibernate Validator collects failures in a `HashSet`, which has no order, so `LinkedHashMap` can't fix it. Clients must look errors up by **name**, not position. For a stable order use a `TreeMap` (sorted). **[Topic: HashMap vs LinkedHashMap vs TreeMap]**
+- **`Connection: close` on 400s.** HTTP/1.1 normally keeps a connection open for the next request (**keep-alive**). Tomcat closes it after some errors, because after a bad request it can't be sure where the next request starts. **[Topic: HTTP keep-alive]**
+- **`curl: (7) Couldn't connect`** = nothing listening on the port (the app was stopped or restarting). The request never reached Spring.
+  - Connection refused = no server.
+  - Timeout = a server exists but isn't answering (firewall, overload).
+  - `5xx` = your code crashed.
+  **[Topic: connection refused vs timeout vs 5xx]**
+- zsh prints `%` at the end when a response has no final new line. It's not part of the response.
+
+### 8.6 Quiz answers (Stage 2B validation)
+
+**Q1. `PUT /movies/99` (missing) with `{}`: 400 or 404?** → **400** ✅ (tested).
+- Validation runs while Spring prepares the method's arguments, **before** the method is called. The service never gets to look for movie 99.
+- *Debate:* some say 404 should win ("the resource doesn't exist"). In practice "your request is malformed" is checked first, and that's Spring's order.
+
+**Q2. POST with extra `"id":50` and `"rating":9`?** → **201**. The id comes from the counter (next number), not 50, and **no error** (tested in a scratch copy: got id 2).
+- `MovieRequest` has no `id` or `rating` field, and Spring Boot configures Jackson to **ignore unknown fields**, so they're dropped silently.
+- **The DTO protects the id:** the client can't set it because the request type has no place for it. Accepting fields you didn't mean to (like `id`, `role`, `price`) is a real security bug called **mass assignment**. **[Topic: mass assignment / over-posting]**
+- *Tradeoff:* lenient means old servers keep working when new clients send extra fields. Strict (`FAIL_ON_UNKNOWN_PROPERTIES=true`) catches typos like `"titel"`.
+
+**Q3. Remove `@Valid` from `update` only, PUT with `"title":""`?** → **200**, and the movie is saved with an **empty title**.
+- The annotations on the record are just labels; without `@Valid` nothing reads them.
+- It's 200 and not 201 because PUT updates an existing movie; 201 is only for creating.
+- Lesson: every endpoint that takes a body needs `@Valid`. A test per endpoint catches a missing one (Stage 8).
+
+**Q4. Title of 250 spaces?** → **two** rules fail (`@NotBlank`: all spaces; `@Size(max=200)`: 250 characters, and spaces count), but the client sees **one** message.
+- Tested 3 times on the running app: `title is required`, then `title must be at most 200 characters`, then `title is required` again.
+- `putIfAbsent` keeps whichever failure came first, and the order isn't fixed (see 8.5).
+- Your answer "one rule fails" was half right: one message, but two rules.
+
+**New topics:**
+- [ ] Bean Validation annotations
+- [ ] Boxing / unboxing
+- [ ] Mass assignment
+- [ ] HTTP keep-alive
+- [ ] Map ordering
+- [ ] `ProblemDetail` (RFC 9457)
+
+---
+
+## 9. Next: Stage 2B part 2, Shows API
+
+A Show belongs to a Movie, so this is the first relationship between two resources. Decisions to make:
+- URL shape: `/movies/{id}/shows` vs `/shows?movieId=`
+- How to store time: `LocalDateTime` vs `Instant`, and time zones
+- The first service-level business rules (show must be in the future; what happens to shows when a movie is deleted)
