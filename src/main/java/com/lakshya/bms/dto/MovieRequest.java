@@ -1,3 +1,23 @@
 package com.lakshya.bms.dto;
 
-public record MovieRequest(String title, String language, int durationMinutes, String genre) {}
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+public record MovieRequest(
+        @NotBlank(message = "title is required")
+        @Size(max = 200, message = "title must be at most 200 characters")
+        String title,
+
+        @NotBlank(message = "language is required")
+        String language,
+
+        @NotNull(message = "durationMinutes is required")
+        @Positive(message = "durationMinutes must be greater than 0")
+        @Max(value = 600, message = "durationMinutes must be at most 600")
+        Integer durationMinutes,
+
+        @NotBlank(message = "genre is required")
+        String genre) {}

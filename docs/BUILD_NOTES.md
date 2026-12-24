@@ -28,16 +28,19 @@ Words in **[Topic: ...]** are things worth learning separately.
 ## 1. Setup: JDK, Spring Initializr, Maven
 
 **What we did**
+
 - Installed JDK **Temurin 25** (LTS) and set `JAVA_HOME` in `~/.zshrc`.
 - Generated the project with VS Code's Spring Initializr: Maven, Java 25, Jar packaging, package `com.lakshya.bms`, one dependency: **Spring Web MVC**.
 
 **Why**
+
 - **LTS JDK:** gets long-term security fixes; companies run LTS versions.
 - **Spring Boot:** plain Spring needs lots of manual config. Boot gives sensible defaults ("auto-configuration") and an embedded Tomcat server, so the app runs with `java -jar` and needs no separately installed server.
 - **Maven:** downloads libraries (dependencies) and builds the app. *Alternative:* Gradle, which is faster and more flexible, but Maven is simpler to read and more common in enterprise Java.
 - **Jar packaging:** one self-contained file with the server inside. Easy to run anywhere and to put in Docker (Stage 8). *War* is the old style for deploying into an external Tomcat.
 
 **Files** ([pom.xml](../pom.xml))
+
 - `<parent>spring-boot-starter-parent 4.1.2</parent>`: the parent fixes the versions of hundreds of libraries so they work together. That's why our dependencies have no `<version>`.
 - `spring-boot-starter-webmvc`: a **starter** is a bundle. This one pulls in Spring MVC, embedded Tomcat and Jackson (JSON). In Boot 4 it's called `webmvc`; in Boot 3 it was `spring-boot-starter-web`.
 - `spring-boot-starter-webmvc-test`: JUnit, Mockito, MockMvc, used in tests only (`<scope>test</scope>`).
@@ -61,6 +64,7 @@ public class BmsApplication {
 ```
 
 `@SpringBootApplication` is three annotations in one:
+
 1. `@ComponentScan`: scan this package (`com.lakshya.bms`) **and everything under it** for classes marked `@Component`, `@Service`, `@Repository` or `@RestController`, and create them. A class outside this package is never found. That's the "package rule".
 2. `@EnableAutoConfiguration`: "Tomcat is on the classpath? Start it. Jackson is there? Use it for JSON." Each auto-config only applies if you haven't defined your own (`@ConditionalOnMissingBean`).
 3. `@Configuration`: this class may define beans.
@@ -89,6 +93,7 @@ public class HealthController {
 ```
 
 **How a request reaches it**
+
 1. `curl localhost:8080/health` opens a TCP connection to **Tomcat**.
 2. Tomcat takes a thread from its pool (up to 200 by default) and hands the request to Spring's **DispatcherServlet**, the single entry point for every request.
 3. At startup, DispatcherServlet built a routing table from every `@GetMapping`, `@PostMapping`, etc. It looks up `GET /health` → `HealthController.health()`.
@@ -171,7 +176,8 @@ private final Map<Long, Movie> store = new ConcurrentHashMap<>();
 private final AtomicLong nextId = new AtomicLong(1);
 ```
 
-**Why `ConcurrentHashMap` and `AtomicLong` instead of `HashMap` and `long`?**
+**Why** `ConcurrentHashMap` **and** `AtomicLong` **instead of** `HashMap` **and** `long`**?**
+
 - This repository is a **singleton**, and Tomcat runs requests on **many threads at once**, so two POSTs can run this code at the same moment.
 - `nextId++` on a plain `long` is three steps: read, add 1, write. Two threads can both read `1`, and both movies get **id 1**, so one overwrites the other. That's a **race condition**.
 - `AtomicLong.getAndIncrement()` does read+add+write as **one indivisible step** (a CPU compare-and-swap instruction), so every caller gets a unique id.
@@ -189,16 +195,16 @@ private Movie findOrThrow(Long id) {
 }
 ```
 
-- **`findOrThrow`:** opens the Optional box. If it's empty, it throws. The `() -> ...` is a **lambda**, a small function that runs only when needed. Used by `findById`, `update` and the 404 path.
+- `findOrThrow`**:** opens the Optional box. If it's empty, it throws. The `() -> ...` is a **lambda**, a small function that runs only when needed. Used by `findById`, `update` and the 404 path.
 - **Why throw instead of returning null:** the exception travels up to `GlobalExceptionHandler`, which turns it into a 404 **in one place**. The controller stays free of `if (movie == null)` checks.
-  *Tradeoff:* exceptions cost a bit (stack trace), which doesn't matter at this scale.
+*Tradeoff:* exceptions cost a bit (stack trace), which doesn't matter at this scale.
 - **The service returns DTOs, not entities:** the entity never leaks past the service.
-- **`update` = PUT = full replacement:** every field is overwritten, and a field you don't send becomes null.
-  *Alternative:* PATCH changes only the fields sent. More flexible, but you must tell "not sent" apart from "set to null".
-- **`update` calls `save()`** even though the in-memory object was already changed (the map holds the same object). A database needs the save, so this keeps the code correct for Stage 3.
-- **`delete` checks `existsById` first** → 404 if missing.
-  *Tradeoff:* returning 204 even when missing makes retries safe. We chose clarity.
-  **Hidden issue:** "check, then delete" is two steps, and another request could slip in between. This **check-then-act** gap is the same bug that causes double seat bookings in Stage 5.
+- `update` **= PUT = full replacement:** every field is overwritten, and a field you don't send becomes null.
+*Alternative:* PATCH changes only the fields sent. More flexible, but you must tell "not sent" apart from "set to null".
+- `update` **calls** `save()` even though the in-memory object was already changed (the map holds the same object). A database needs the save, so this keeps the code correct for Stage 3.
+- `delete` **checks** `existsById` **first** → 404 if missing.
+*Tradeoff:* returning 204 even when missing makes retries safe. We chose clarity.
+**Hidden issue:** "check, then delete" is two steps, and another request could slip in between. This **check-then-act** gap is the same bug that causes double seat bookings in Stage 5.
 
 **[Topic: lambdas and functional interfaces]** **[Topic: check-then-act race]** **[Topic: PUT vs PATCH]**
 
@@ -262,14 +268,16 @@ public class GlobalExceptionHandler {
 
 ## 5. Quiz answers (Stage 2A)
 
-**Q1. Restart the app, then `GET /movies/1`?** → **404.** ✅ Your answer was right. Memory is wiped on restart, and the id counter also restarts at 1. Real data must outlive the process, which is why Stage 3 adds PostgreSQL.
+**Q1. Restart the app, then** `GET /movies/1`**?** → **404.** ✅ Your answer was right. Memory is wiped on restart, and the id counter also restarts at 1. Real data must outlive the process, which is why Stage 3 adds PostgreSQL.
 
-**Q2. POST only `{"title":"Dune"}`?** → **400 Bad Request** (tested). Not 204 (204 = "no content", the DELETE success code), and not 201 either.
+**Q2. POST only** `{"title":"Dune"}`**?** → **400 Bad Request** (tested). Not 204 (204 = "no content", the DELETE success code), and not 201 either.
+
 - **Why:** Spring Boot 4 uses **Jackson 3**, which by default refuses to turn a *missing* value into a primitive `int` (`FAIL_ON_NULL_FOR_PRIMITIVES`). The log says: `Cannot map null into type int`.
 - **Correction:** earlier (1 Dec) I said Jackson would silently set it to `0`. That was true for Jackson 2 (Boot 3), not for Boot 4.
 - **What's still bad:** the 400 body is Spring's generic one, `{"error":"Bad Request"}`, with no hint *which* field is wrong. And a request with a duration but no `language` or `title` **is still accepted with 201** (Strings become null). Stage 2B fixes both: validation rules plus a clear error listing each bad field.
 
-**Q3. Remove `@RequestBody`, POST the same JSON?** → **400** (tested).
+**Q3. Remove** `@RequestBody`**, POST the same JSON?** → **400** (tested).
+
 - Without `@RequestBody`, Spring **ignores the JSON body**. It tries to fill `MovieRequest` from **URL query parameters / form fields** instead (called "model attribute" binding).
 - There are none, so `durationMinutes` (an `int`) can't be filled → binding error → 400.
 - Proof: `POST /movies?title=Dune&durationMinutes=166` with no body returned **201** with `language: null, genre: null`.
@@ -293,6 +301,7 @@ public class GlobalExceptionHandler {
 ## 7. Topics to learn separately (checklist)
 
 **Java**
+
 - [ ] Records
 - [ ] Optional
 - [ ] Lambdas and functional interfaces (full lesson in Stage 4)
@@ -301,6 +310,7 @@ public class GlobalExceptionHandler {
 - [ ] Threads, race conditions, `AtomicLong` / CAS, `ConcurrentHashMap`
 
 **Spring**
+
 - [ ] IoC and dependency injection
 - [ ] Beans and bean scopes
 - [ ] Component scanning
@@ -311,6 +321,7 @@ public class GlobalExceptionHandler {
 - [ ] Spring Boot 3 → 4 changes (Jackson 3, starter names)
 
 **HTTP / REST**
+
 - [ ] Methods
 - [ ] Status codes
 - [ ] Idempotency
@@ -319,11 +330,13 @@ public class GlobalExceptionHandler {
 - [ ] REST resource naming
 
 **Design**
+
 - [ ] Layered architecture
 - [ ] DTO vs entity
 - [ ] Coding to interfaces
 
 **Tools**
+
 - [ ] Maven lifecycle and wrapper
 - [ ] Git basics (commit, push, remote)
 - [ ] SSH keys

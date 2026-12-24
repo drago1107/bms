@@ -17,6 +17,8 @@ import com.lakshya.bms.dto.MovieRequest;
 import com.lakshya.bms.dto.MovieResponse;
 import com.lakshya.bms.service.MovieService;
 
+import jakarta.validation.Valid;
+
 @RestController
 @RequestMapping("/movies")
 public class MovieController {
@@ -27,7 +29,7 @@ public class MovieController {
     }
 
     @PostMapping
-    public ResponseEntity<MovieResponse> create(@RequestBody MovieRequest request) {
+    public ResponseEntity<MovieResponse> create(@Valid @RequestBody MovieRequest request) {
         MovieResponse created = movieService.create(request);
         return ResponseEntity.created(URI.create("/movies/" + created.id())).body(created);
     }
@@ -43,7 +45,7 @@ public class MovieController {
     }
 
     @PutMapping("/{id}")
-    public MovieResponse update(@PathVariable Long id, @RequestBody MovieRequest request) {
+    public MovieResponse update(@PathVariable Long id, @Valid @RequestBody MovieRequest request) {
         return movieService.update(id, request);
     }
 
