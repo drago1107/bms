@@ -391,7 +391,7 @@ Integer durationMinutes,
 
 **[MovieController](../src/main/java/com/lakshya/bms/controller/MovieController.java)**: `@Valid @RequestBody` on `create` and `update`. **The annotations do nothing without `@Valid`.**
 
-**[ErrorResponse](../src/main/java/com/lakshya/bms/dto/ErrorResponse.java)**: one error format for all errors, `(status, message, errors)`. A second constructor `(status, message)` keeps the 404 code unchanged.
+**[ErrorResponse](../src/main/java/com/lakshya/bms/dto/ErrorResponse.java)**: one error format for all errors, `(status, message, errors)`, where `errors` is `Map<String, List<String>>` (every message for every bad field; see 8.7). A second constructor `(status, message)` keeps the 404 code unchanged.
 - *Tradeoff:* a 404 now shows `"errors":{}`. You could hide empty fields with `@JsonInclude`.
 - *Industry alternative:* Spring's built-in **`ProblemDetail`** (the RFC 9457 standard). Our own version is for learning; we may switch in Stage 8.
 
@@ -403,7 +403,7 @@ Integer durationMinutes,
 | `HttpMessageNotReadableException` | broken JSON, no body, `"abc"` for a number. Jackson fails **before** validation | 400 + a plain message |
 
 - **Plain message for unreadable JSON:** Jackson's real error text shows Java class names. Don't leak internals to clients; log them on the server instead.
-- **`putIfAbsent`:** one message per field even when two rules fail. *Tradeoff:* a list of `{field, message}` would keep all of them.
+- **First version used `putIfAbsent`** (one message per field). Changed to **all messages per field, sorted** after the Q4 test. See 8.7.
 - **400 vs 422:** some APIs use `422 Unprocessable Content` for "valid JSON, broken rules". Spring and most APIs use 400. Be consistent.
 
 ### 8.4 Verified results (24 Dec 2026)
@@ -418,7 +418,7 @@ Integer durationMinutes,
 
 ### 8.5 Things noticed while testing
 
-- **The error order changes between runs.** The same request gave `language, genre, ...` then `durationMinutes, language, ...`. Hibernate Validator collects failures in a `HashSet`, which has no order, so `LinkedHashMap` can't fix it. Clients must look errors up by **name**, not position. For a stable order use a `TreeMap` (sorted). **[Topic: HashMap vs LinkedHashMap vs TreeMap]**
+- **The error order changes between runs.** The same request gave `language, genre, ...` then `durationMinutes, language, ...`. Hibernate Validator collects failures in a `HashSet`, which has no order, so `LinkedHashMap` can't fix it. Clients must look errors up by **name**, not position. For a stable order use a `TreeMap` (sorted). **Fixed in 8.7:** fields and messages are now sorted A–Z. **[Topic: HashMap vs LinkedHashMap vs TreeMap]**
 - **`Connection: close` on 400s.** HTTP/1.1 normally keeps a connection open for the next request (**keep-alive**). Tomcat closes it after some errors, because after a bad request it can't be sure where the next request starts. **[Topic: HTTP keep-alive]**
 - **`curl: (7) Couldn't connect`** = nothing listening on the port (the app was stopped or restarting). The request never reached Spring.
   - Connection refused = no server.
@@ -445,8 +445,52 @@ Integer durationMinutes,
 
 **Q4. Title of 250 spaces?** → **two** rules fail (`@NotBlank`: all spaces; `@Size(max=200)`: 250 characters, and spaces count), but the client sees **one** message.
 - Tested 3 times on the running app: `title is required`, then `title must be at most 200 characters`, then `title is required` again.
-- `putIfAbsent` keeps whichever failure came first, and the order isn't fixed (see 8.5).
+- `putIfAbsent` kept whichever failure came first, and the order isn't fixed (see 8.5). That led to the change in 8.7: now both messages are shown.
 - Your answer "one rule fails" was half right: one message, but two rules.
+
+### 8.7 Follow-up: show every error, not just one (commit `a1f4b95`)
+
+**Your question:** "Shouldn't we show both errors?" **Yes.** One message per field had two problems:
+1. **It hides information.** You fix the blank title, resubmit, and only then hear about the 200-character limit: two round trips instead of one.
+2. **It's random.** The same request gave different answers, which makes the API hard to trust and to test.
+
+| Option | Shape | Good | Bad |
+|---|---|---|---|
+| A. one message per field (old) | `"title": "..."` | simplest | hides errors, random |
+| **B. all messages per field** ✅ chosen | `"title": ["...", "..."]` | shows everything, still looked up by field name | a bit more for clients to read |
+| C. list of error objects | `[{"field":"title","code":"NotBlank","message":"..."}]` | most flexible (codes, rejected value) | clients must group by field |
+| D. only the most important rule | `@GroupSequence` | no noisy messages | complex setup |
+
+*Counterpoint:* for an all-spaces title, "at most 200 characters" is a bit misleading (the real problem is blank). Option D solves that, but most APIs accept the small noise.
+
+```java
+Map<String, List<String>> errors = new TreeMap<>();   // fields sorted A-Z
+for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
+    errors.computeIfAbsent(fe.getField(), field -> new ArrayList<>())
+          .add(fe.getDefaultMessage());
+}
+errors.values().forEach(messages -> messages.sort(null));   // messages sorted A-Z
+```
+
+- `computeIfAbsent`: "give me this field's list, and create an empty one first if there isn't one". It replaces an `if (!containsKey) put(...)` block.
+- `TreeMap` + `sort(null)` (`null` = natural order, A–Z for text) mean the **same request always gives the same response**.
+- Result: 250 spaces → `{"title":["title is required","title must be at most 200 characters"]}`, identical on every run.
+
+**Breaking change lesson**
+- `errors.title` changed from a **string** to a **list**. A client doing `errors.title.toUpperCase()` would crash without changing anything itself. That's a **breaking change**.
+- **Not wrong in itself, but wrong to ship silently to live clients.** You don't control when clients update: old mobile app versions, partner systems, other teams.
+- **Safe changes:** add an endpoint; add an optional response field; add an optional request field.
+- **Breaking changes:** remove or rename a field or endpoint; change a type; make an optional field required; change a status code or what a field means.
+- **How real APIs do it:**
+  1. Add alongside, e.g. a new `fieldErrors` next to the old `errors`.
+  2. Deprecate the old one and give clients months.
+  3. Version it: `/v1` and `/v2`, a header, or Stripe-style dated versions.
+  4. Remove it once traffic logs show nobody uses it.
+- **For BMS it was correct to change it directly:** no clients, nothing released. The lesson is to **settle formats like errors early**.
+- Clients that ignore unknown fields (the **tolerant reader**) survive additions. That's why Spring ignores unknown fields (Q2).
+
+**Restart lesson:** a curl right after saving still returned the old format. Saving a `.java` file doesn't change the running app: the JVM loaded the old compiled classes at startup. **Restart**, or add **Spring Boot DevTools** for automatic restarts.
+- *DevTools tradeoff:* faster feedback, but one more dependency, and surprise restarts while you're testing.
 
 **New topics:**
 - [ ] Bean Validation annotations
@@ -455,6 +499,9 @@ Integer durationMinutes,
 - [ ] HTTP keep-alive
 - [ ] Map ordering
 - [ ] `ProblemDetail` (RFC 9457)
+- [ ] API versioning and breaking changes
+- [ ] Backward compatibility / tolerant reader
+- [ ] JVM class loading / Spring Boot DevTools
 
 ---
 
