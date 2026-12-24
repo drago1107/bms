@@ -1,6 +1,8 @@
 package com.lakshya.bms.exception;
 
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
@@ -23,13 +25,15 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(404, ex.getMessage()));
     }
 
-    // @Valid failed: collect every bad field and its message
+    // @Valid failed: collect every message for every bad field
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
-        Map<String, String> errors = new LinkedHashMap<>();
+        Map<String, List<String>> errors = new TreeMap<>();   // fields sorted A-Z
         for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
-            errors.putIfAbsent(fe.getField(), fe.getDefaultMessage());
+            errors.computeIfAbsent(fe.getField(), field -> new ArrayList<>())
+                  .add(fe.getDefaultMessage());
         }
+        errors.values().forEach(messages -> messages.sort(null));   // messages sorted A-Z
         return ResponseEntity
                 .badRequest()
                 .body(new ErrorResponse(400, "Validation failed", errors));
