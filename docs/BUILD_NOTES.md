@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 2B part 2: Shows API and its business rules (27 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 3: PostgreSQL, JPA and Flyway, Movies and Shows (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 ---
@@ -13,7 +13,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 1 | Project skeleton + `GET /health` | ✅ |
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
-| 3 | PostgreSQL + JPA (swap only the repository) | |
+| 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅ | ✅ |
 | 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
@@ -155,7 +155,9 @@ public record MovieResponse(Long id, String title, String language, int duration
 
 **[Topic: Java records]** **[Topic: DTO vs entity]** **[Topic: immutability]**
 
-### 3.4 The repository: [MovieRepository](../src/main/java/com/lakshya/bms/repository/MovieRepository.java) + [InMemoryMovieRepository](../src/main/java/com/lakshya/bms/repository/InMemoryMovieRepository.java)
+### 3.4 The repository: [MovieRepository](../src/main/java/com/lakshya/bms/repository/MovieRepository.java) + `InMemoryMovieRepository`
+
+*(`InMemoryMovieRepository` was deleted in Stage 3A; see 11.4.)*
 
 ```java
 public interface MovieRepository {
@@ -556,7 +558,7 @@ errors.values().forEach(messages -> messages.sort(null));   // messages sorted A
 - [Show](../src/main/java/com/lakshya/bms/entity/Show.java): `id, movieId, theatre (String for now), startTime, price`
 - [ShowRequest](../src/main/java/com/lakshya/bms/dto/ShowRequest.java): `@NotBlank` theatre, `@NotNull @Future` startTime, `@NotNull @DecimalMin("0.0", inclusive=false) @Digits(5,2)` price. No `movieId` (it comes from the URL).
 - [ShowResponse](../src/main/java/com/lakshya/bms/dto/ShowResponse.java): `from(show, movie)` adds `endTime`.
-- [ShowRepository](../src/main/java/com/lakshya/bms/repository/ShowRepository.java) + [InMemoryShowRepository](../src/main/java/com/lakshya/bms/repository/InMemoryShowRepository.java): `findByMovieId` checks every show (an index fixes this in Stage 3).
+- [ShowRepository](../src/main/java/com/lakshya/bms/repository/ShowRepository.java) + `InMemoryShowRepository` (deleted in Stage 3B, see 12.6): `findByMovieId` checks every show (an index fixes this in Stage 3).
 - [ShowService](../src/main/java/com/lakshya/bms/service/ShowService.java): the movie must exist; list sorted by `startTime`.
 - [ShowController](../src/main/java/com/lakshya/bms/controller/ShowController.java): no class-level `@RequestMapping` (two prefixes); `Location: /shows/{id}`.
 - [NotFoundException](../src/main/java/com/lakshya/bms/exception/NotFoundException.java), [ShowNotFoundException](../src/main/java/com/lakshya/bms/exception/ShowNotFoundException.java)
@@ -734,8 +736,496 @@ Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The
 
 ---
 
-## 11. Next
+## 11. Stage 3A: Movies on PostgreSQL (done 27 Dec 2026, commit `998a7d7`)
 
-1. ~~Paste the 20 min buffer, check the delete block, commit step B~~ ✅ done (`9fb996c`, both 409s checked on your app after a restart).
-2. ~~Fix Q3: changing a movie's length must not create clashing shows~~ ✅ done (10.6).
-3. Then **Stage 3: PostgreSQL + JPA**: swap the in-memory repositories for real tables; foreign keys, indexes, `ORDER BY` replace code we wrote by hand.
+**Goal:** data must survive a restart. Movies move from a `Map` in memory to a real `movies` table. Shows stay in memory until 3B.
+
+| Piece | Before (Stage 2) | After (3A) |
+|---|---|---|
+| Where data lives | a `ConcurrentHashMap`, lost on restart | the `movies` table in Postgres, **survives restarts** |
+| Who creates the table | nobody | **Flyway**, from `V1__create_movies.sql` |
+| Repository | `InMemoryMovieRepository`, written by hand | an **interface only**; Spring Data writes the class |
+| Who picks the id | `AtomicLong` | Postgres (`GENERATED ALWAYS AS IDENTITY`) |
+| Controllers and services | | **unchanged** (one line in `MovieService`). That's the payoff of coding to the repository interface since Stage 2A (3.4). |
+
+### 11.1 Where the database runs: Docker
+
+**The rule:** the org databases on this laptop must never be touched. That decides it.
+
+| Option | How | Good | Bad |
+|---|---|---|---|
+| A. The installed PostgreSQL 14 (`/Library/PostgreSQL/14`) | add a `bms` database to that server | already installed | **shares a server** with anything else on it; needs the admin password and `sudo`; version 14 reached end of life in Nov 2026 |
+| **B. Docker** ✅ | a separate Postgres in a container just for BMS | **fully separate**: own server, own data, own port; delete it any time; same setup reused for tests (Stage 8) | Docker Desktop must be running (~1–2 GB memory) |
+
+**What a container is:** an isolated box running one program, here a Postgres server. It has its own files and its own port, and it can't see any other database on the machine or on the network.
+
+**Step 1: the password stays out of shell history and out of git:**
+```bash
+read -s "BMS_DB_PASSWORD?Password for local bms DB: "; export BMS_DB_PASSWORD; echo
+```
+- `read -s` = type it without it showing. `export` = the app started from **this terminal tab** can read it. Another tab doesn't have it.
+
+**Step 2: start the container (once):**
+```bash
+docker run -d --name bms-postgres -e POSTGRES_DB=bms -e POSTGRES_USER=bms -e POSTGRES_PASSWORD="$BMS_DB_PASSWORD" -p 127.0.0.1:5433:5432 -v bms-pgdata:/var/lib/postgresql/data postgres:17
+```
+
+| Part | What it does |
+|---|---|
+| `-d` | run in the background |
+| `--name bms-postgres` | a name, so you can `docker start` / `docker stop` it later |
+| `POSTGRES_DB/USER/PASSWORD` | on first start, creates an empty `bms` database and a `bms` user |
+| `-p 127.0.0.1:5433:5432` | laptop port 5433 → container port 5432. **Only this laptop** can connect (see Q4 in 11.8). 5433, so it never clashes with PG 14 on 5432 |
+| `-v bms-pgdata:...` | data lives in a **volume**, so it survives container restarts and even `docker rm` |
+| `postgres:17` | a fixed major version, so it never changes under you |
+
+**Step 3: check it's empty and separate:**
+```bash
+docker exec bms-postgres psql -U bms -d bms -c '\l'
+```
+Only `bms`, `postgres`, `template0`, `template1`: a server of its own. No tables yet; Flyway makes them.
+
+**After a laptop reboot:** start Docker Desktop, then `docker start bms-postgres`. Port 5433 only answers while the container runs.
+
+**DBeaver (to look at tables):**
+- New connection → PostgreSQL → host `localhost`, port **5433**, database `bms`, user `bms`.
+- Name it **`PERSONAL - BMS (local docker)`**, give it a different colour/type from org connections, put it in a Personal folder.
+- **Tick "Read-only connection".** DBeaver is for looking. Every table change goes through a Flyway file (11.3), or other copies of the database never get it.
+
+**[Topic: Docker containers, images, volumes, port mapping]**
+
+### 11.2 JPA, Hibernate, Spring Data: four layers
+
+Stage 2 stored Java objects in a `Map`. A database stores **rows**. Something has to turn objects into rows and back. That's an **ORM** (Object-Relational Mapper).
+
+| Layer (lowest → highest) | What it is | What we write |
+|---|---|---|
+| **JDBC** | Java's basic database API | SQL text + code copying every column into fields by hand |
+| **JPA** (Jakarta Persistence) | a **spec**: annotations (`@Entity`, `@Id`, `@ManyToOne`) that describe how a class maps to a table | annotations on `Movie` |
+| **Hibernate** | the **implementation** of JPA: generates and runs the SQL | nothing, it runs underneath |
+| **Spring Data JPA** | generates repository classes from interfaces | `interface MovieRepository extends JpaRepository<Movie, Long>` |
+
+- Same pattern as validation (8.2): **Jakarta Validation** is the spec, **Hibernate Validator** the implementation.
+- **HikariCP** comes with it: a **connection pool** that keeps ~10 database connections open. Opening a new connection per request takes milliseconds (TCP + login); borrowing one from the pool takes microseconds.
+- **Tradeoff:** much less code, but the SQL is hidden. Classic traps (N+1, 12.5) come from not knowing what SQL ran. So we **log every SQL statement**.
+- *Alternatives:* `JdbcTemplate` (write SQL yourself), jOOQ (type-safe SQL), MyBatis.
+
+**[Topic: ORM, JPA vs Hibernate]** **[Topic: connection pooling, HikariCP]**
+
+### 11.3 Migrations: tables come only from code (Flyway)
+
+Your rule: *"tables should be created only from code, and checked from code."* That's exactly how real teams work.
+
+| Option | How tables get made | Verdict |
+|---|---|---|
+| By hand in DBeaver / psql | someone types `CREATE TABLE` | ❌ no history, no review, nobody else gets it (**schema drift**) |
+| Hibernate `ddl-auto=update` | Hibernate alters tables at startup to match the classes | ❌ demos only: can't rename or drop safely, no history, nobody reviews the SQL |
+| **Flyway** ✅ | versioned SQL files in the repo: `V1__...sql`, `V2__...sql` | ✅ industry standard |
+
+**How Flyway works at every startup:**
+1. Reads its own table `flyway_schema_history`: which versions already ran.
+2. Runs only the **new** files, in version order, and records each one.
+3. Stores a **checksum** (fingerprint) of each file. If an applied file is edited, startup **fails** (Q1 in 11.8).
+
+**Then Hibernate checks:** `spring.jpa.hibernate.ddl-auto=validate` makes Hibernate compare every entity with the real tables and columns at startup. Mismatch → the app refuses to start. That's the "checked from code" part.
+
+*Alternative:* Liquibase (XML/YAML, built-in rollbacks; more features, more setup). **[Topic: database migrations, Flyway, schema drift]**
+
+### 11.4 The code, file by file
+
+**1. [pom.xml](../pom.xml)**: four new dependencies:
+
+| Dependency | Why |
+|---|---|
+| `spring-boot-starter-data-jpa` | JPA + Hibernate + Spring Data + HikariCP |
+| `spring-boot-starter-flyway` | in **Boot 4**, Flyway's auto-run lives in its own starter. `flyway-core` alone silently does nothing: a common Boot 4 gotcha |
+| `flyway-database-postgresql` | Flyway's Postgres support (a separate module) |
+| `postgresql` (`runtime`) | the JDBC driver. `runtime` = our code never imports it; only the connection uses it |
+
+No version numbers: the Spring Boot parent picks versions that work together.
+
+**2. [application.properties](../src/main/resources/application.properties)**
+```properties
+spring.datasource.url=jdbc:postgresql://localhost:5433/bms
+spring.datasource.username=bms
+spring.datasource.password=${BMS_DB_PASSWORD}
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+logging.level.org.hibernate.SQL=DEBUG
+```
+- **`${BMS_DB_PASSWORD}`**: read from the environment, so the password is **never in git**. A private repo still leaks if it's ever shared, cloned or made public. Real apps get secrets the same way (Docker, Kubernetes, AWS Secrets Manager). **[Topic: 12-factor config, secrets management]**
+- **`ddl-auto=validate`**: check only, never change tables (11.3).
+- **`open-in-view=false`**: Boot's default (`true`) keeps a database session open until the HTTP response is written, which hides lazy-loading queries (12.5). Most teams switch it off.
+- **SQL logging**: every statement Hibernate runs appears in the app log. Nothing hidden.
+
+**3. [V1__create_movies.sql](../src/main/resources/db/migration/V1__create_movies.sql)**
+```sql
+CREATE TABLE movies (
+    id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title            VARCHAR(200) NOT NULL,
+    language         VARCHAR(50)  NOT NULL,
+    duration_minutes INTEGER      NOT NULL CHECK (duration_minutes BETWEEN 1 AND 600),
+    genre            VARCHAR(50)  NOT NULL
+);
+```
+- **The file name is the contract:** `V` + version + **two** underscores + description. In `src/main/resources/db/migration/`, where Flyway looks by default.
+- **`NOT NULL` and `CHECK` repeat the DTO rules on purpose.** Third layer of validation (8.1): the database is the last safety net, even against buggy code or SQL typed by hand.
+- **`GENERATED ALWAYS AS IDENTITY`**: Postgres picks the id; nobody can insert their own, even by mistake. (Modern replacement for `SERIAL`.)
+
+**4. [MovieRequest](../src/main/java/com/lakshya/bms/dto/MovieRequest.java)**: `@Size(max = 50)` on `language` and `genre`.
+- The columns are `VARCHAR(50)`. Without it, a 60-character language passes validation and **crashes in the database with a 500**. Edge rules and database limits must agree.
+
+**5. [Movie.java](../src/main/java/com/lakshya/bms/entity/Movie.java)**: now a JPA entity:
+```java
+@Entity
+@Table(name = "movies")
+public class Movie {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    ...
+    protected Movie() {}   // for JPA
+```
+- `@Entity` = this class maps to a table. `@Table` = which one.
+- `@GeneratedValue(IDENTITY)` = the database assigns the id on `INSERT`, and Hibernate reads it back.
+- **Empty constructor:** when Hibernate reads a row, it first creates an empty `Movie`, then fills each field from the columns. It can't guess the order or meaning of your 4-argument constructor. `protected` = only JPA (and subclasses) should use it. Forgetting it fails only on reads (Q2 in 11.8).
+- **No `setId`:** the database owns the id now.
+- `durationMinutes` → column `duration_minutes` automatically (camelCase → snake_case).
+
+**6. [MovieRepository](../src/main/java/com/lakshya/bms/repository/MovieRepository.java)**: one line:
+```java
+public interface MovieRepository extends JpaRepository<Movie, Long> {}
+```
+- `<Movie, Long>` = entity type, id type. At startup Spring Data creates a class with `save`, `findById`, `findAll`, `existsById`, `deleteById`, `count`, … The same names we copied in Stage 2A (3.4), so `MovieService` didn't change.
+
+**7. `InMemoryMovieRepository` deleted.** If it stayed, Spring would find **two** `MovieRepository` beans and refuse to start (it can't choose which to inject).
+
+**8. [MovieService](../src/main/java/com/lakshya/bms/service/MovieService.java)**: `findAll(Sort.by("id"))`.
+- SQL `SELECT` without `ORDER BY` has **no guaranteed order**. It often looks sorted on a small table, until it doesn't (after updates, deletes, or parallel scans).
+
+### 11.5 One request traced: `POST /movies` now
+
+1. Controller → `@Valid` → `MovieService.create` → `new Movie(...)` (id is `null`)
+2. → `movieRepository.save(movie)`: Spring Data sees `id == null` → new entity → Hibernate `persist`
+3. → borrows a connection from **HikariCP** → `insert into movies (duration_minutes,genre,language,title) values (?,?,?,?)`
+4. → Postgres assigns the id from its identity sequence and returns it → Hibernate sets `movie.id` → connection back to the pool
+5. → `MovieResponse.from(movie)` → `201` with the id
+
+The `?` marks are **bind parameters**: values are sent separately from the SQL text, so a title like `'); DROP TABLE movies;--` is just text. That's what prevents **SQL injection**. **[Topic: prepared statements, SQL injection]**
+
+### 11.6 Verified results (27 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Startup log | `Migrating schema "public" to version "1 - create movies"`, `Successfully applied 1 migration` |
+| `POST /movies` Dune | `201`, id 1, `insert into movies ...` in the log |
+| **Restart the app** (verified: process started 18:37:17, after Dune was created) | `GET /movies` → Dune still there |
+| `\dt` in the container | `movies` + `flyway_schema_history` (V1, success) |
+| DBeaver | connected to `bms` on port 5433 |
+
+### 11.7 What testing showed (scratch copy + throwaway database)
+
+- **Hidden SQL:** one `DELETE /movies/2` ran **3 queries**: `select count(*)` (`existsById`), a `select` (Spring Data's `deleteById` loads the row first), then `delete`. Every `PUT` also does a `select` before the `update`. The ORM tradeoff, and why SQL logging is on.
+- **Ids are never reused.** Deleted movie 2, restarted, the next movie got **id 3**. Sequences never go back (and also skip numbers on rollbacks). Never assume ids are consecutive.
+- **Missing password** → startup fails: `password authentication failed for user "bms"`. Better than starting broken.
+- **Entity and table disagree** (renamed `genre` → `category` in Java) → `Schema-validation: missing column [category]`. That's `ddl-auto=validate` doing its job.
+- **`./mvnw test` now needs the database** too (`BmsApplicationTests` starts the full app). Stage 8 fixes this with Testcontainers.
+
+### 11.8 Quiz answers (Stage 3A): 2 right, 2 new lessons
+
+**Q1. Add a column to `V1` after it already ran, then restart?** → "it gives an error" ✅ (tested). The app **refuses to start**:
+```
+Migration checksum mismatch for migration version 1
+-> Applied to database : -1123990084
+-> Resolved locally    : 293634350
+```
+- **Why it's right, even though it feels strict:** V1 is marked done and never runs again. If editing were allowed, **your** database would never get the new column, but a **new** database (teammate, test DB, new server) would. Same app, different tables, nobody notices until production breaks. The checksum turns silent drift into a loud error.
+- **Do instead:** add `V3__add_rating_to_movies.sql` with `ALTER TABLE movies ADD COLUMN rating NUMERIC(3,1);`. History only grows, like git commits or a bank statement.
+- **How big companies handle it:**
+  - Applied migrations are **never edited**; every change is a new file, reviewed in the PR like code.
+  - **CI runs all migrations on a fresh database** for every PR.
+  - **Exception:** a migration that only ran on your laptop and isn't merged yet: edit it, then reset your local DB or run `flyway repair`. Once on `main`, it's frozen.
+  - **Expand and contract** for risky changes (rename `genre` → `category`): add `category` → write both → read `category` → drop `genre` weeks later. Old and new app versions keep working during the rollout.
+  - **Huge tables:** some changes lock the table; on 100M rows that's an outage. Use safe forms like `CREATE INDEX CONCURRENTLY`.
+  - After hundreds of migrations, teams squash them into one **baseline**.
+- **[Topic: expand and contract, zero-downtime schema changes]**
+
+**Q2. Forget `protected Movie() {}`: when does it fail?** → you said "idk". Tested; it's sneaky:
+
+| When | What happened |
+|---|---|
+| Compile | ✅ fine: Java doesn't know JPA's rules |
+| Startup | ✅ starts; only a quiet `INFO HHH000182: No default (no-argument) constructor for class Movie` |
+| `POST /movies` | ✅ `201`: **you** call `new Movie(...)`; Hibernate only inserts |
+| `GET /movies/1` | ❌ `500 InstantiationException: No default constructor for entity 'Movie'` |
+
+- Reading a row is the moment **Hibernate** must create the object itself.
+- **Lesson:** a bug that passes compile, startup and writes, and fails only on reads, is why tests must cover **save, then load** (Stage 8). And read startup logs.
+
+**Q3. Same `GET /movies/1` twice: how many selects?** → 2 ✅. But why:
+- Each request gets its **own** short JPA session, the **persistence context**. It caches objects it loaded (the **first-level cache**), but only for that one session.
+- `findById(1)` twice **in one request** → 1 select. Across **two requests** → 2 sessions → 2 selects.
+- Caching across requests is a deliberate choice with a hard problem (stale data). That's Redis, Stage 8. **[Topic: persistence context, first-level vs second-level cache]**
+
+**Q4. Why `127.0.0.1:5433` and not just `5433`?** → you said "idk".
+- `-p 5433:5432` alone listens on **every network interface**: Wi-Fi, office LAN, VPN. Anyone on the office network could reach `your-laptop-IP:5433` and start guessing the password.
+- `127.0.0.1` is **loopback**, "this machine only". Nothing outside the laptop can reach it.
+- Real world: bots scan constantly for open database ports. In 2017 attackers wiped tens of thousands of exposed MongoDB and Elasticsearch servers and left ransom notes. **Expose only what must be reachable.** **[Topic: network interfaces, loopback, least exposure]**
+
+---
+
+## 12. Stage 3B: Shows on PostgreSQL (done 28 Dec 2026, commit `da988ee`)
+
+**Goal:** shows move to a `shows` table that **belongs to** `movies` through a foreign key. Now the database itself guarantees the rules we wrote by hand in 2B.
+
+| Piece | Before (2B, in memory) | After (3B) |
+|---|---|---|
+| Link to the movie | `Long movieId` field: just a number | `@ManyToOne Movie movie` + a **foreign key** in Postgres |
+| "No show without a movie" | Java check only | Java check **+** the database (FK) |
+| "Can't delete a movie with shows" | Java check: loaded every show to count | `count(*)` query **+** the FK refuses |
+| Sorting a movie's shows | Java `sort()` | SQL `ORDER BY start_time` |
+| Show lookups | a full loop over the map | **indexes** |
+
+### 12.1 The migration: [V2__create_shows.sql](../src/main/resources/db/migration/V2__create_shows.sql)
+
+```sql
+CREATE TABLE shows (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    movie_id   BIGINT       NOT NULL REFERENCES movies (id),
+    theatre    VARCHAR(100) NOT NULL,
+    start_time TIMESTAMP    NOT NULL,
+    price      NUMERIC(7,2) NOT NULL CHECK (price > 0)
+);
+CREATE INDEX idx_shows_movie_id ON shows (movie_id);
+CREATE INDEX idx_shows_theatre_start_time ON shows (theatre, start_time);
+```
+- **V2, a new file.** V1 is never touched (11.8 Q1). On your database Flyway ran only V2; Dune stayed.
+- **`REFERENCES movies (id)`** = the **foreign key**:
+  - you can't insert a show with `movie_id = 99` if movie 99 doesn't exist;
+  - you can't delete a movie while shows point to it.
+- **No `ON DELETE` clause** → default **`NO ACTION`**: refuse the delete (like `RESTRICT`; the check just runs at the end of the statement). That's option B from 10.2, now enforced by Postgres.
+  - `ON DELETE CASCADE` would delete the shows too: dangerous once shows have bookings.
+  - `ON DELETE SET NULL` makes no sense here (`movie_id` is `NOT NULL`).
+- **`TIMESTAMP`** (no time zone) matches Java's `LocalDateTime`. Times are IST wall-clock times for now; time zones come with theatres in Stage 4.
+- **`NUMERIC(7,2)`**: exact decimal, 7 digits total, 2 after the point (max 99999.99). The database twin of `@Digits(integer = 5, fraction = 2)` and `BigDecimal`. **Never `FLOAT`/`DOUBLE` for money**: `0.1 + 0.2 = 0.30000000000000004`.
+- **`CHECK (price > 0)`**: same rule as `@Positive`, enforced even for SQL typed by hand.
+- `\d shows` on your database showed all of it: `shows_pkey`, both indexes, `shows_price_check`, `shows_movie_id_fkey`.
+
+### 12.2 Indexes: why, and when Postgres actually uses them
+
+**What an index is:** a separate sorted structure (a **B-tree**) that maps a value → the rows that have it. Like the index at the back of a book: instead of reading every page for "Kafka", you look it up and jump to pages 112 and 340.
+
+**Postgres does NOT create an index for a foreign key column** (MySQL does). It only auto-indexes primary keys and `UNIQUE` columns. Without `idx_shows_movie_id`, two things read the **whole** `shows` table:
+1. "shows of movie 1" (list, count);
+2. **deleting a movie**: Postgres must check that no show points to it, so it scans all shows for every movie delete.
+
+**Tested on a throwaway database (28 Dec 2026):** `EXPLAIN ANALYZE SELECT * FROM shows WHERE movie_id = 1`
+
+| Table size | Index? | Plan Postgres chose | Rows read | Time |
+|---|---|---|---|---|
+| 10,003 rows | no | **Seq Scan** (read every row) | 10,003 (9,982 thrown away) | 0.218 ms |
+| 10,003 rows | yes | **Bitmap Index Scan** on `idx_shows_movie_id` | 21 | 0.022 ms (**10x faster**) |
+| 3 rows | yes | **Seq Scan** (index ignored!) | 3 | 0.005 ms |
+
+- At 10 million rows the gap is seconds vs milliseconds.
+- **Why ignore the index at 3 rows?** The whole table fits in one 8 KB page. Reading the index **and then** the table is more work than just reading that one page. The **query planner** estimates the cost of each plan from table **statistics** and picks the cheapest. An index is an option, not an order.
+- On your real database (2 rows, statistics not collected yet) the planner guessed the table might be big and picked the index. Statistics get refreshed by `ANALYZE` (autovacuum runs it). Same query, different plan: always check with `EXPLAIN` on real data sizes.
+- **`(theatre, start_time)` is a composite index:** sorted by theatre, then by time inside each theatre. It serves `WHERE theatre = ?` and `WHERE theatre = ? AND start_time > ?`, but **not** `WHERE start_time > ?` alone (like a phone book sorted by surname, then first name: useless for "everyone named Rahul"). That's the **leftmost prefix** rule.
+- **Cost of indexes:** every `INSERT`/`UPDATE`/`DELETE` also updates each index, and they use disk. Index what you **search or join by**, not every column.
+
+**[Topic: B-tree indexes, composite indexes, leftmost prefix]** **[Topic: EXPLAIN / EXPLAIN ANALYZE, query planner]**
+
+### 12.3 The entity: [Show.java](../src/main/java/com/lakshya/bms/entity/Show.java)
+
+```java
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "movie_id")
+private Movie movie;
+```
+- **`@ManyToOne`**: many shows → one movie. The Java side of the foreign key. `show.getMovie()` returns a `Movie` object, not a number.
+- **`@JoinColumn(name = "movie_id")`**: which column in `shows` holds the link.
+- **`optional = false`**: matches `NOT NULL`; Hibernate can use an inner join.
+- **`fetch = LAZY`**: don't load the movie until someone uses it.
+  - JPA's **default for `@ManyToOne` is EAGER** (always load it). A well-known trap: every show query drags its movie along, even when nobody needs it, and it often causes N+1 behind your back.
+  - Most teams set **LAZY everywhere** and load related data explicitly per query (12.5).
+- Like `Movie`: `protected Show() {}` for JPA, no `setId`, `toMoney()` still keeps 2 decimals.
+- *Why not `@OneToMany List<Show> shows` on `Movie` too?* Not needed yet. A two-way link means keeping both sides in sync, and a movie could have thousands of shows. Ask the repository instead.
+
+### 12.4 How LAZY works: the proxy
+
+When Hibernate loads a show row, the row already contains `movie_id = 1`. With LAZY it doesn't query `movies`. It puts a **proxy** in the `movie` field: a fake subclass (`Movie$HibernateProxy`, generated at runtime) that knows **only the id**.
+
+**Tested (28 Dec 2026), scratch copy without `@EntityGraph`:**
+```
+show.getMovie().getId()       → 1        (initialized=false, class=Movie$HibernateProxy)
+show.getMovie().getDurationMinutes() → LazyInitializationException: Could not initialize proxy [Movie#1] - no session
+```
+- `getId()` works: the proxy already has the id from the `movie_id` column. No query needed.
+- `getDurationMinutes()` needs the real row → the proxy must run a `select` → but the database session is already closed (the repository call ended, and `open-in-view=false`) → **exception → 500**.
+
+### 12.5 The two classic problems, and the fix: `@EntityGraph`
+
+**Problem 1: `LazyInitializationException`** (12.4): the data is needed after the session closed.
+
+**Problem 2: N+1 queries.** If the session stays open (e.g. `@Transactional` on the service, or `open-in-view=true`), each proxy loads itself when touched: **1** query for the shows, then **1 more per movie**.
+
+**Tested (28 Dec 2026), scratch copy, no `@EntityGraph`, `@Transactional` on `create`:** theatre PVR has 3 shows of 3 different movies; the clash check for a 4th show ran:
+```
+select ... from movies where id=?          -- findMovieOrThrow (movie 1)
+select ... from shows where theatre=?      -- 1 query: the 3 shows
+select ... from movies where id=?          -- movie 2 (lazy load)
+select ... from movies where id=?          -- movie 3 (lazy load)
+insert into shows ...
+```
+- Movie 1 wasn't loaded again: it was already in the **persistence context** (11.8 Q3). N = number of **different** movies.
+- 100 shows of 50 movies → 51 queries, each a network round trip to the database (~0.5–1 ms). This is the most common ORM performance bug.
+
+| Fix | What it does | Tradeoff |
+|---|---|---|
+| `fetch = EAGER` | always load the movie | loads it even when not needed; can still be N+1 for lists |
+| `@Transactional` / `open-in-view=true` | keep the session open | no exception, but **N+1** (above) |
+| JPQL `JOIN FETCH` (`@Query("select s from Show s join fetch s.movie where ...")`) | one JOIN query | you write the query by hand |
+| **`@EntityGraph(attributePaths = "movie")`** ✅ | one JOIN query, on a derived query method | none here; you choose per query what to load |
+
+**With `@EntityGraph`, on your app:** listing a movie's shows is **one** query:
+```sql
+select ... from shows s1_0 join movies m1_0 on m1_0.id=s1_0.movie_id where s1_0.movie_id=? order by s1_0.start_time
+```
+**[Topic: N+1 query problem, JOIN FETCH, @EntityGraph]**: one of the most asked JPA interview questions.
+
+### 12.6 The repository: [ShowRepository](../src/main/java/com/lakshya/bms/repository/ShowRepository.java)
+
+```java
+public interface ShowRepository extends JpaRepository<Show, Long> {
+    @EntityGraph(attributePaths = "movie") List<Show> findByMovieIdOrderByStartTime(Long movieId);
+    @EntityGraph(attributePaths = "movie") List<Show> findByTheatre(String theatre);
+    @EntityGraph(attributePaths = "movie") Optional<Show> findWithMovieById(Long id);
+    long countByMovieId(Long movieId);
+}
+```
+**Derived queries:** Spring Data reads the **method name** at startup and writes the query.
+
+| Method | SQL it becomes |
+|---|---|
+| `findByMovieIdOrderByStartTime(1)` | `WHERE movie_id = ? ORDER BY start_time` (`MovieId` = the `movie` field, then its `id`) |
+| `findByTheatre("PVR")` | `WHERE theatre = ?` |
+| `findWithMovieById(1)` | `WHERE id = ?`: words between `find` and `By` are ignored; `WithMovie` just tells the reader the movie comes along |
+| `countByMovieId(1)` | `SELECT count(*) ... WHERE movie_id = ?`: no rows loaded |
+
+- A typo (`findByTheater`) **fails at startup**, not at runtime: good.
+- *Tradeoff:* long names get ugly (`findByTheatreAndStartTimeBetweenOrderByStartTime`). Then use `@Query` with JPQL.
+- `InMemoryShowRepository` deleted.
+
+**[Topic: Spring Data derived queries, JPQL, @Query]**
+
+### 12.7 Services and DTOs
+
+**[ShowService](../src/main/java/com/lakshya/bms/service/ShowService.java)**
+- `create`: find movie or 404 → clash check → `new Show(movie, ...)` (a `Movie` object now, not an id) → `save`.
+- `findByMovie`: `existsById` → 404 if the movie is missing (not an empty list) → `findByMovieIdOrderByStartTime`. The Java `sort()` is gone; Postgres sorts.
+- `findById`: `findWithMovieById` → the movie comes in the same query.
+- The 2B "orphan show" problem (a show pointing to a deleted movie) **can't happen anymore**: the FK makes it impossible.
+
+**[ShowClashChecker](../src/main/java/com/lakshya/bms/service/ShowClashChecker.java)**
+- `durationOf()` and the `MovieRepository` dependency are gone. Before, it ran **one extra query per show** to get each movie's length: a hidden N+1. Now `findByTheatre` brings the movies in the same JOIN, and `other.getMovie().getDurationMinutes()` costs nothing.
+
+**[MovieService](../src/main/java/com/lakshya/bms/service/MovieService.java)** `delete`: `showRepository.countByMovieId(id)` → one `count(*)` instead of loading every show into memory just to call `.size()`.
+
+**[ShowResponse](../src/main/java/com/lakshya/bms/dto/ShowResponse.java)**: `show.getMovie().getId()` and `getStartTime().plusMinutes(getMovie().getDurationMinutes())`. It needs the movie loaded, which is why every repository method that feeds it has `@EntityGraph`.
+
+**[ShowRequest](../src/main/java/com/lakshya/bms/dto/ShowRequest.java)**: `@Size(max = 100)` on `theatre`, to match `VARCHAR(100)` (same reason as 11.4 step 4).
+
+### 12.8 The database safety net: [GlobalExceptionHandler](../src/main/java/com/lakshya/bms/exception/GlobalExceptionHandler.java)
+
+```java
+@ExceptionHandler(DataIntegrityViolationException.class)
+public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(new ErrorResponse(409, "Request conflicts with existing data"));
+}
+```
+- Spring turns any Postgres constraint error (foreign key, `CHECK`, `NOT NULL`, `UNIQUE`) into `DataIntegrityViolationException`.
+- Without this handler: **500** with an ugly body.
+- **Generic message on purpose.** The raw error says `violates foreign key constraint "shows_movie_id_fkey" on table "shows"`: table and constraint names help an attacker map your database. Log details on the server, send the client a safe message. **[Topic: information leakage in error messages]**
+
+**Two layers, on purpose (defence in depth):**
+
+| Layer | Job | When it's the one that fires |
+|---|---|---|
+| Java check in `MovieService.delete` | **friendly** message: "it has 2 show(s). Delete them first." | almost always |
+| Foreign key in Postgres | **guarantee**: nothing can break the rule | the cases Java misses: two requests racing (a show created between the count and the delete), a bug, SQL typed in DBeaver |
+
+**Tested (scratch copy, Java check removed):** `DELETE /movies/1` → Postgres refused → `409 "Request conflicts with existing data"`, movie not deleted. Also tested directly in SQL: `DELETE FROM movies WHERE id = 1` → `violates foreign key constraint`.
+
+### 12.9 One request traced: `GET /movies/1/shows`
+
+1. Controller → `ShowService.findByMovie(1)`
+2. → `movieRepository.existsById(1)` → `select count(*) from movies where id=?` → true (false → 404)
+3. → `showRepository.findByMovieIdOrderByStartTime(1)` → borrow a Hikari connection → **one** `select ... from shows join movies ... where movie_id=? order by start_time` → Postgres uses `idx_shows_movie_id` (once the table is big enough) → each row becomes a `Show` with a **real** `Movie` (not a proxy) → session closes, connection returns to the pool
+4. → `ShowResponse.from(show)` for each: `endTime = startTime + 166 min`: no session needed, the movie is already loaded
+5. → `200` + JSON list, INOX 18:00 before PVR 21:30
+
+**2 queries total, however many shows.** Without `@EntityGraph`: step 4 throws `LazyInitializationException` → 500.
+
+### 12.10 Verified results (28 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Startup | Flyway applied **V2 only**; `flyway_schema_history` shows V1 + V2, both success |
+| `POST /movies/1/shows` PVR 21:30, ₹350 | `201`, id 1 (from Postgres), `endTime` 00:16, `350.00` |
+| `POST` INOX 18:00, ₹299.5 | `201`, id 2, `endTime` 20:46, `299.50` |
+| `GET /movies/1/shows` | INOX first, then PVR: sorted by the database |
+| `DELETE /movies/1` | `409` "Cannot delete movie 1: it has 2 show(s). Delete them first." |
+| `\d shows` | FK `shows_movie_id_fkey`, `idx_shows_movie_id`, `idx_shows_theatre_start_time`, `shows_price_check` |
+| **Restart** (verified: process started 00:47:14) → list again | both shows still there |
+
+Scratch tests also passed: clash `409`, length change `409`, long theatre `400`, movie 99 → `404`.
+
+### 12.11 Quiz answers (Stage 3B): 1 right, 1 half right, 2 new lessons
+
+**Q1. `DELETE FROM movies WHERE id = 1;` directly in DBeaver/psql?** → "error, movie 1 has 2 shows; it's important that nobody can directly do anything wrong to the DB" ✅
+- Exactly. `ERROR: update or delete on table "movies" violates foreign key constraint "shows_movie_id_fkey"`.
+- The Java check only protects requests that go **through the app**. The FK protects the data from **everyone**: a DBeaver session, a script, another service, a future bug. Rules that must never break belong in the database.
+
+**Q2. Remove `@EntityGraph` from `findByMovieIdOrderByStartTime` and list shows?** → you said "N+1". **Half right.**
+- **In our app: 500 `LazyInitializationException`** (tested). There's no open session when `ShowResponse` touches the movie (no `@Transactional`, `open-in-view=false`), so it fails instead of querying.
+- **N+1 is what you'd get if the session were open** (`@Transactional`, or `open-in-view=true`). Tested: 3 shows of 3 movies → 1 + 2 extra queries (12.5).
+- Small twist: for **one** movie's shows, all rows share the same movie, so it would be just 1 + 1 (the persistence context loads movie 1 once). Real N+1 hurts on lists that mix parents: `findByTheatre`, "all shows today".
+- **`open-in-view=false` turned a silent performance bug into a loud error.** That's why we switched it off.
+
+**Q3. 10,000 shows, no `idx_shows_movie_id`: what does Postgres do? With 3 shows, would it use the index?** → you asked "if there is no index, how can it be used?" Fair: the question had two separate parts.
+- **Part 1, no index, 10,000 rows:** a **Seq Scan**: read all 10,003 rows, throw away 9,982. Tested: 0.218 ms vs 0.022 ms with the index (12.2). Also every movie delete scans all shows for the FK check.
+- **Part 2, index exists, only 3 rows:** Postgres **ignores the index** and does a Seq Scan (tested). The table fits in one page, so one read beats index + table. The planner picks the cheapest plan from statistics.
+
+**Q4. Why does `getMovie().getId()` work on an unloaded lazy movie, but `getDurationMinutes()` fails?** → you said "idk".
+- The `shows` row already contains `movie_id`. Hibernate builds a **proxy** that holds only that id (tested: `initialized=false`, class `Movie$HibernateProxy`, `getId()` = 1).
+- `getId()` → answered from the proxy, no database.
+- `getDurationMinutes()` → needs the `movies` row → the proxy must query → session closed → `LazyInitializationException` (12.4).
+
+**New topics (Stage 3):**
+- [ ] Docker: containers, images, volumes, port mapping
+- [ ] ORM, JPA vs Hibernate, Spring Data
+- [ ] Connection pooling (HikariCP)
+- [ ] Flyway migrations, schema drift, expand and contract
+- [ ] Secrets via environment variables (12-factor)
+- [ ] Prepared statements and SQL injection
+- [ ] Persistence context, first-level vs second-level cache
+- [ ] Foreign keys: `NO ACTION` / `RESTRICT` / `CASCADE` / `SET NULL`
+- [ ] B-tree and composite indexes, leftmost prefix
+- [ ] `EXPLAIN ANALYZE` and the query planner
+- [ ] `@ManyToOne`, LAZY vs EAGER, Hibernate proxies
+- [ ] `LazyInitializationException`, `open-in-view`
+- [ ] N+1 queries, `JOIN FETCH`, `@EntityGraph`
+- [ ] Spring Data derived queries, `@Query` / JPQL
+- [ ] Defence in depth: app checks + database constraints
+- [ ] Network interfaces, loopback, least exposure
+
+---
+
+## 13. Next
+
+1. ~~Stage 3A: Movies on PostgreSQL~~ ✅ (`998a7d7`)
+2. ~~Stage 3B: Shows on PostgreSQL with a foreign key~~ ✅ (`da988ee`)
+3. **`@Transactional`**: what a transaction is, rollback on errors, dirty checking (10.6 mentioned it). Needed before Stage 5.
+4. Then **Stage 4: the full domain**: Theatre and Screen entities with **ids** (fixes the free-text theatre name from 10.5 Q1), Seat, Booking; time zones per theatre; Java streams.
+5. Later: Stage 5 fixes the clash-check race with a database exclusion constraint or row lock; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
