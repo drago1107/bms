@@ -43,6 +43,17 @@ public class InMemoryShowRepository implements ShowRepository {
     }
 
     @Override
+    public List<Show> findByTheatre(String theatre) {
+        List<Show> result = new ArrayList<>();
+        for (Show show : store.values()) {
+            if (show.getTheatre().equals(theatre)) {
+                result.add(show);
+            }
+        }
+        return result;
+    }
+
+    @Override
     public boolean existsById(Long id) {
         return store.containsKey(id);
     }

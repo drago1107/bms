@@ -8,15 +8,19 @@ import org.springframework.stereotype.Service;
 import com.lakshya.bms.dto.MovieRequest;
 import com.lakshya.bms.dto.MovieResponse;
 import com.lakshya.bms.entity.Movie;
+import com.lakshya.bms.exception.ConflictException;
 import com.lakshya.bms.exception.MovieNotFoundException;
 import com.lakshya.bms.repository.MovieRepository;
+import com.lakshya.bms.repository.ShowRepository;
 
 @Service
 public class MovieService {
     private final MovieRepository movieRepository;
+    private final ShowRepository showRepository;
 
-    public MovieService(MovieRepository movieRepository) {
+    public MovieService(MovieRepository movieRepository, ShowRepository showRepository) {
         this.movieRepository = movieRepository;
+        this.showRepository = showRepository;
     }
 
     public MovieResponse create(MovieRequest request) {
@@ -48,6 +52,12 @@ public class MovieService {
     public void delete(Long id) {
         if (!movieRepository.existsById(id)) {
             throw new MovieNotFoundException(id);
+        }
+        // rule: block the delete while shows still point to this movie (no orphan shows)
+        int showCount = showRepository.findByMovieId(id).size();
+        if (showCount > 0) {
+            throw new ConflictException("Cannot delete movie " + id + ": it has " + showCount
+                    + " show(s). Delete them first.");
         }
         movieRepository.deleteById(id);
     }

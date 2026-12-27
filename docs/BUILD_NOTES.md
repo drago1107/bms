@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 2B part 1: validation (done 24 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 2B part 2: Shows API and its business rules (27 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 ---
@@ -12,7 +12,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 |---|---|---|
 | 1 | Project skeleton + `GET /health` | ✅ |
 | 2A | Movies CRUD with layers (in memory) | ✅ |
-| 2B | Request validation ✅, then Shows API ⏭️ | in progress |
+| 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ tested, commit pending | almost done |
 | 3 | PostgreSQL + JPA (swap only the repository) | |
 | 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
 | 5 | Seat booking: transactions, concurrency, locking | |
@@ -505,9 +505,203 @@ errors.values().forEach(messages -> messages.sort(null));   // messages sorted A
 
 ---
 
-## 9. Next: Stage 2B part 2, Shows API
+## 9. Stage 2B part 2, step A: Shows API (done 24 Dec 2026, commit `8e23438`)
 
-A Show belongs to a Movie, so this is the first relationship between two resources. Decisions to make:
-- URL shape: `/movies/{id}/shows` vs `/shows?movieId=`
-- How to store time: `LocalDateTime` vs `Instant`, and time zones
-- The first service-level business rules (show must be in the future; what happens to shows when a movie is deleted)
+**Problem:** a movie needs shows ("Dune at PVR Orion Mall, 10 Jan, 9:30 pm, ₹350"). This is the first **relationship**: a Show belongs to a Movie.
+
+### 9.1 Decisions and tradeoffs
+
+**URL shape: hybrid**
+
+| Option | Example | Good | Bad |
+|---|---|---|---|
+| Nested only | `/movies/1/shows/5` | parent is visible | the show id is already unique, so `/movies/1` is redundant |
+| Flat only | `/shows?movieId=1` | flexible filters later | "belongs to a movie" isn't visible |
+| **Hybrid** ✅ | create/list `/movies/1/shows`, one show `/shows/5` | each URL does what it's best at | two styles |
+
+- `movieId` comes **from the path, not the body**. If it were in both, they could disagree. One source of truth.
+- Search like `/shows?city=...&date=...` comes in Stage 4.
+
+**Show points to Movie by id (`Long movieId`), not by holding a `Movie` object.**
+- Same as a database foreign key (`movie_id` column). Becomes `@ManyToOne` in Stage 3.
+- *Tradeoff:* we look up the movie when we need it, but there's never a stale copy inside the show.
+
+**Time: `LocalDateTime` (no time zone), all times IST for now.**
+
+| Type | Means |
+|---|---|
+| `LocalDateTime` ✅ | date + time, no zone: "9:30 pm at the theatre" |
+| `Instant` | an exact moment in UTC |
+| `OffsetDateTime` | local time + offset (`+05:30`) |
+
+- *Risk:* `@Future` compares with "now" in the **server's** zone. Cloud servers usually run in UTC (5.5 h behind IST).
+- An offset like `2027-01-10T21:30:00+05:30` is **rejected** (400): `LocalDateTime` can't hold one.
+- Fix later (Stage 4): each Theatre gets a time zone. **[Topic: java.time]** **[Topic: store time in UTC]**
+
+**Money: `BigDecimal`, never `double`.**
+- `0.1 + 0.2 = 0.30000000000000004` with `double`, because binary can't store most decimal fractions exactly.
+- `@Digits(integer = 5, fraction = 2)` → at most ₹99,999.99.
+- *Alternative:* store paise as `long` (`35000` = ₹350), as Stripe does. **[Topic: floating point vs BigDecimal]**
+
+**`endTime` is calculated, not stored:** `startTime + movie duration`, worked out on every read.
+- If a movie's length is corrected, every show's end time is right automatically.
+- *Tradeoff:* a lookup on every read. Store derived values only when calculating is expensive, or when you need to **query** by them (see 10.3). **[Topic: derived data / denormalization]**
+
+**`ShowService` reads `MovieRepository` directly** (not `MovieService`). Services calling services create tangled chains and return DTOs, not entities.
+
+**One 404 handler for all resources:** abstract parent `NotFoundException`; `MovieNotFoundException` and `ShowNotFoundException` extend it; the handler catches the parent. New resources (Theatre, Seat, Booking) get 404s with no handler change. **[Topic: inheritance and polymorphism]**
+
+### 9.2 The code
+
+- [Show](../src/main/java/com/lakshya/bms/entity/Show.java): `id, movieId, theatre (String for now), startTime, price`
+- [ShowRequest](../src/main/java/com/lakshya/bms/dto/ShowRequest.java): `@NotBlank` theatre, `@NotNull @Future` startTime, `@NotNull @DecimalMin("0.0", inclusive=false) @Digits(5,2)` price. No `movieId` (it comes from the URL).
+- [ShowResponse](../src/main/java/com/lakshya/bms/dto/ShowResponse.java): `from(show, movie)` adds `endTime`.
+- [ShowRepository](../src/main/java/com/lakshya/bms/repository/ShowRepository.java) + [InMemoryShowRepository](../src/main/java/com/lakshya/bms/repository/InMemoryShowRepository.java): `findByMovieId` checks every show (an index fixes this in Stage 3).
+- [ShowService](../src/main/java/com/lakshya/bms/service/ShowService.java): the movie must exist; list sorted by `startTime`.
+- [ShowController](../src/main/java/com/lakshya/bms/controller/ShowController.java): no class-level `@RequestMapping` (two prefixes); `Location: /shows/{id}`.
+- [NotFoundException](../src/main/java/com/lakshya/bms/exception/NotFoundException.java), [ShowNotFoundException](../src/main/java/com/lakshya/bms/exception/ShowNotFoundException.java)
+
+```java
+// list for a movie: 404 if the movie doesn't exist, sorted earliest first
+Movie movie = findMovieOrThrow(movieId);
+...
+result.sort(Comparator.comparing(ShowResponse::startTime));
+```
+- **Missing movie → 404, not `[]`.** `[]` means "no shows"; 404 means "no such movie". Different answers.
+- `ShowResponse::startTime` is a **method reference**, short for `r -> r.startTime()`. **[Topic: lambdas and method references]**
+
+### 9.3 Verified results (24 Dec 2026)
+
+| Request | Result |
+|---|---|
+| Show at 21:30 for Dune (166 min) | `201`, `Location: /shows/1`, `endTime` `2027-01-11T00:16:00` (next day, `java.time` handled it) |
+| Earlier show created second | listed **first** (sorted) |
+| `POST /movies/99/shows` | `404` "Movie not found with id 99" |
+| Blank theatre, past time, `-5` price | `400` with 3 errors, sorted |
+| `GET /shows/99` | `404` "Show not found with id 99" (new class, no handler change) |
+
+### 9.4 Quiz answers (Shows step A)
+
+**Q1. `"price": 350.999`?** → `400`, `@Digits(fraction = 2)` ✅
+
+**Q2. Why `350.00` vs `299.5`?** → `BigDecimal` keeps the **scale** you sent ✅
+- Trap: `new BigDecimal("350.00").equals(new BigDecimal("350"))` is **false** (scale is compared). Use `compareTo(...) == 0`.
+- Led to the 2-decimal fix in 10.1.
+
+**Q3. Delete movie 1, then `GET /shows/1`?** → `404` **"Movie not found with id 1"**. You asked for a show and were told a movie is missing.
+- Cause: an **orphan** show whose parent was deleted.
+- Your idea (delete children too = `ON DELETE CASCADE`) is one option; see 10.2 for why we blocked instead.
+
+**Q4. `==` instead of `.equals` for `Long`?** → no error: a **silently wrong result**.
+- `==` compares object addresses. `Long.valueOf` reuses cached objects for **−128 to 127**.
+- Movie 1: same cached object → works. Movie 1000: two different objects → `false` → `[]` with `200`.
+- Passes every test with small ids, breaks in production. **[Topic: Integer/Long cache, == vs equals]**
+
+**Q5. Movie 99 + `price: -5`?** → `400` ✅. `@Valid` runs before the controller method, so the service never looks for the movie. Cheap checks first.
+
+### 9.5 Side lessons
+- Single objects came back `Transfer-Encoding: chunked`, a list once came with `Content-Length`. Both are fine ways to send a body.
+- Count files in a commit (`11 files changed`) to catch files you forgot or didn't mean to add.
+
+---
+
+## 10. Stage 2B part 2, step B: business rules (tested 27 Dec 2026, commit pending)
+
+### 10.1 Prices always stored with 2 decimals
+
+```java
+// in Show: constructor and setPrice both go through this
+private static BigDecimal toMoney(BigDecimal amount) {
+    return amount.setScale(2, RoundingMode.UNNECESSARY);
+}
+```
+- `350` → `350.00`, `299.5` → `299.50`. One format, and `equals` stops failing on scale.
+- **In the entity**, not the service: every Show is right, whoever creates it.
+- `UNNECESSARY` = **never round**. Validation already blocks a 3rd decimal, so this only adds zeros. If one ever slipped through, it throws instead of quietly changing money to `351.00`. `HALF_UP` would round silently. **[Topic: RoundingMode, HALF_UP vs HALF_EVEN]**
+
+### 10.2 409 Conflict: two new rules
+
+| Code | Means | Example |
+|---|---|---|
+| 400 | the request is broken **by itself** | price `-5` |
+| **409** | the request is fine but **clashes with existing data** | slot taken; movie still has shows |
+
+Test: would this exact request succeed on an empty system? If yes, it's a 409. New [ConflictException](../src/main/java/com/lakshya/bms/exception/ConflictException.java) + handler.
+
+**Rule 1: deleting a movie that has shows → blocked (409).**
+
+| Option | Good | Bad |
+|---|---|---|
+| A. Cascade (delete shows too) | simple | once shows have **bookings**, wipes records of paid tickets |
+| **B. Block** ✅ | nothing lost by accident; what a DB foreign key does by default (`ON DELETE RESTRICT`) | admin deletes shows first |
+| C. Soft delete (`active = false`) | keeps history, undoable | every query must filter it |
+
+Real systems: **C** for anything tied to money, **B** as a safety net, **A** only for disposable data (cart items, drafts). `MovieService` now also reads `ShowRepository`.
+
+**Rule 2: no overlapping shows in one theatre (409).**
+```java
+// each show blocks the screen until its end + buffer;
+// two blocks overlap when each one starts before the other one's block ends
+if (start.isBefore(otherEnd.plusMinutes(CLEANING_BUFFER_MINUTES))
+        && otherStart.isBefore(end.plusMinutes(CLEANING_BUFFER_MINUTES))) {
+    throw new ConflictException(...);
+}
+```
+- The core check `start < otherEnd && otherStart < end` covers every case: partly overlapping, one inside the other, or the same times.
+- It runs **before** `save()`, so a rejected show doesn't use up an id. (In a real DB, sequences can still leave gaps; never assume ids are consecutive.)
+
+### 10.3 Cleaning buffer between shows (20 min)
+
+First version used strict `isBefore`, so back-to-back shows (one ends 21:30, next starts 21:30) were allowed. Not realistic: the screen must be emptied and cleaned.
+- **Real numbers:** no industry standard; common practice is **15–25 min** turnaround (Indian cleaning crews get ~10–15 min). **20 min** chosen.
+- It's a **constant** for now. Later it belongs on the Theatre/Screen (config), since big screens need longer.
+- `endTime` shown to users stays the **movie's** end. The buffer is internal screen time, not something the audience sees.
+- **Not modelled yet (real India):** 10–25 min of ads before the film (a 2025 consumer court case made PVR print the real film start time), and the **interval** in Indian films. Both make a show occupy the screen longer than the movie's runtime.
+- **DB note:** to find clashes with one indexed query (`start_time < ? AND end_time > ?`), you'd **store** `end_time`. Postgres can even enforce no-overlap itself with an **exclusion constraint** (`EXCLUDE USING gist` on a time range), which also fixes the race in Q2 below. **[Topic: Postgres exclusion constraints / range types]**
+
+### 10.4 Verified results (27 Dec 2026, on your app; buffer tested on a scratch copy)
+
+| Request | Result |
+|---|---|
+| Show with `"price":350` | `201`, `"price":350.00` |
+| Jawan at 23:00 inside Dune's 21:30–00:16 | `409` "already has show 1 ..." |
+| Jawan 18:41–21:30 (touching), **before** the buffer | `201` |
+| Same, **with** the 20 min buffer | `409` |
+| Jawan 18:21–21:10 (exactly 20 min gap) | `201` |
+| Jawan 00:35 (19 min after) / 00:36 (20 min after) | `409` / `201` |
+| `DELETE /movies/2` with a show | `409` expected (to run) |
+
+Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The message prints `21:30`, not `21:30:00`: `LocalDateTime.toString()` drops zero seconds, so format times yourself when the exact format matters.
+
+### 10.5 Quiz answers (step B)
+
+**Q1. Lowercase `"pvr orion mall"` at the same time?** → `201`, **no clash** (tested). Strings are compared exactly.
+- Your fixes: lowercase before comparing (a patch: `"PVR Orion"` vs `"PVR Orion Mall"` or extra spaces still break it), or use **ids** ✅ (the real fix, Stage 4 Theatre entity).
+- Lesson: never use free text as an identity.
+
+**Q2. Two clashing requests at the exact same moment?** → **both can get 201.**
+- **Check-then-act race:** both threads run `findByTheatre`, both see no clash, both `save`. `ConcurrentHashMap` makes each single call safe, not the sequence of calls.
+- Fixes: `synchronized` (works on **one** server only); a DB constraint (exclusion constraint) or row lock (`SELECT ... FOR UPDATE`) across servers. Stage 5 (seat booking has the same problem). **[Topic: race conditions, check-then-act]**
+
+**Q3. `PUT /movies/1` with length 300 after shows exist?** → `200`. Nothing checks clashes on update.
+- `endTime` is derived, so Dune's show now ends at 02:30 and **silently overlaps** Jawan at 00:16.
+- You said "we're not allowing that": the right instinct, but the code doesn't do it yet. Options: re-check that movie's shows for clashes on a length change (409), or block length changes while shows exist. **To do.**
+
+**Q4. Back-to-back shows realistic?** → No. Your 20 min matches real practice (10.3). ✅
+
+**New topics:**
+- [ ] HTTP 409 vs 400 vs 422
+- [ ] Foreign keys: `ON DELETE CASCADE` / `RESTRICT`, soft delete
+- [ ] Interval overlap check
+- [ ] Check-then-act races, `synchronized`, DB locks
+- [ ] Postgres exclusion constraints and range types
+- [ ] `BigDecimal` scale, `RoundingMode`
+- [ ] `Integer`/`Long` cache, `==` vs `equals`
+
+---
+
+## 11. Next
+
+1. Paste the 20 min buffer, run `DELETE /movies/2` (expect 409), commit step B.
+2. Fix Q3: changing a movie's length must not create clashing shows.
+3. Then **Stage 3: PostgreSQL + JPA**: swap the in-memory repositories for real tables; foreign keys, indexes, `ORDER BY` replace code we wrote by hand.
