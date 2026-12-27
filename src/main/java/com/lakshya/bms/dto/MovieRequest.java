@@ -12,6 +12,7 @@ public record MovieRequest(
         String title,
 
         @NotBlank(message = "language is required")
+        @Size(max = 50, message = "language must be at most 50 characters")
         String language,
 
         @NotNull(message = "durationMinutes is required")
@@ -20,4 +21,5 @@ public record MovieRequest(
         Integer durationMinutes,
 
         @NotBlank(message = "genre is required")
+        @Size(max = 50, message = "genre must be at most 50 characters")
         String genre) {}

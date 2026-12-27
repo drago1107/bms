@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Sort;
 
 import com.lakshya.bms.dto.MovieRequest;
 import com.lakshya.bms.dto.MovieResponse;
@@ -33,7 +34,7 @@ public class MovieService {
 
     public List<MovieResponse> findAll() {
         List<MovieResponse> result = new ArrayList<>();
-        for (Movie movie : movieRepository.findAll()) {
+        for (Movie movie : movieRepository.findAll(Sort.by("id"))) {   // SQL has no order unless you ask: ORDER BY id
             result.add(MovieResponse.from(movie));
         }
         return result;

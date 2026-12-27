@@ -726,6 +726,12 @@ Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The
 | `PUT` Dune to 160 min (shorter) | `200`, no check |
 | Scratch copy: own-show clash (100 → 101 min) | `409` naming its own other show |
 
+**Quiz answers (10.6), all 4 right:**
+- **Q1. `endTime` after the 160 change?** → `00:10` ✅. Derived from the movie's length on every read, so the show needed no update.
+- **Q2. Jawan to 600 min with nothing after it?** → `200` ✅ (tested). A clash needs another show in the way.
+- **Q3. Why `skipShowId`?** → otherwise a show is compared with **itself** ✅. Same start time, so the overlap test is always true: **every** length increase would get a 409, even with no other shows.
+- **Q4. Two admins at once?** → **race condition** ✅ (check-then-act). Both checks read the data before either one writes, so both pass. Needs a DB constraint or lock (Stage 5).
+
 ---
 
 ## 11. Next
