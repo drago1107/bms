@@ -63,7 +63,7 @@ public class MovieService {
             throw new MovieNotFoundException(id);
         }
         // rule: block the delete while shows still point to this movie (no orphan shows)
-        int showCount = showRepository.findByMovieId(id).size();
+        long showCount = showRepository.countByMovieId(id);   // SELECT count(*), no rows loaded
         if (showCount > 0) {
             throw new ConflictException("Cannot delete movie " + id + ": it has " + showCount
                     + " show(s). Delete them first.");

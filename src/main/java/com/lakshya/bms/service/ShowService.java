@@ -2,7 +2,6 @@ package com.lakshya.bms.service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
@@ -34,24 +33,25 @@ public class ShowService {
         LocalDateTime start = request.startTime();
         LocalDateTime end = start.plusMinutes(movie.getDurationMinutes());
         clashChecker.checkNewShow(request.theatre(), start, end);   // rule: no two shows at once in one theatre
-        Show show = new Show(movieId, request.theatre(), start, request.price());
-        return ShowResponse.from(showRepository.save(show), movie);
+        Show show = new Show(movie, request.theatre(), start, request.price());
+        return ShowResponse.from(showRepository.save(show));
     }
 
     public List<ShowResponse> findByMovie(Long movieId) {
-        Movie movie = findMovieOrThrow(movieId);
-        List<ShowResponse> result = new ArrayList<>();
-        for (Show show : showRepository.findByMovieId(movieId)) {
-            result.add(ShowResponse.from(show, movie));
+        if (!movieRepository.existsById(movieId)) {   // missing movie -> 404, not an empty list
+            throw new MovieNotFoundException(movieId);
         }
-        result.sort(Comparator.comparing(ShowResponse::startTime));   // earliest show first
+        List<ShowResponse> result = new ArrayList<>();
+        for (Show show : showRepository.findByMovieIdOrderByStartTime(movieId)) {   // sorted by the database
+            result.add(ShowResponse.from(show));
+        }
         return result;
     }
 
     public ShowResponse findById(Long id) {
-        Show show = findOrThrow(id);
-        Movie movie = findMovieOrThrow(show.getMovieId());
-        return ShowResponse.from(show, movie);
+        Show show = showRepository.findWithMovieById(id)
+                .orElseThrow(() -> new ShowNotFoundException(id));
+        return ShowResponse.from(show);
     }
 
     public void delete(Long id) {
@@ -59,11 +59,6 @@ public class ShowService {
             throw new ShowNotFoundException(id);
         }
         showRepository.deleteById(id);
-    }
-
-    private Show findOrThrow(Long id) {
-        return showRepository.findById(id)
-                .orElseThrow(() -> new ShowNotFoundException(id));
     }
 
     private Movie findMovieOrThrow(Long movieId) {

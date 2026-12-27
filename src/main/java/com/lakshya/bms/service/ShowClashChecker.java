@@ -7,8 +7,6 @@ import org.springframework.stereotype.Component;
 
 import com.lakshya.bms.entity.Show;
 import com.lakshya.bms.exception.ConflictException;
-import com.lakshya.bms.exception.MovieNotFoundException;
-import com.lakshya.bms.repository.MovieRepository;
 import com.lakshya.bms.repository.ShowRepository;
 
 // one place for the "no two shows at once in one theatre" rule, used by ShowService and MovieService
@@ -18,11 +16,9 @@ public class ShowClashChecker {
     private static final int CLEANING_BUFFER_MINUTES = 20;
 
     private final ShowRepository showRepository;
-    private final MovieRepository movieRepository;
 
-    public ShowClashChecker(ShowRepository showRepository, MovieRepository movieRepository) {
+    public ShowClashChecker(ShowRepository showRepository) {
         this.showRepository = showRepository;
-        this.movieRepository = movieRepository;
     }
 
     // a show that is in the way: its id and when it runs
@@ -43,7 +39,7 @@ public class ShowClashChecker {
 
     // a movie is getting longer: would any of its shows run into the next show?
     public void checkLengthChange(Long movieId, int newDuration) {
-        for (Show show : showRepository.findByMovieId(movieId)) {
+        for (Show show : showRepository.findByMovieIdOrderByStartTime(movieId)) {
             LocalDateTime start = show.getStartTime();
             LocalDateTime end = start.plusMinutes(newDuration);
             Optional<Clash> clash = findClash(show.getTheatre(), start, end, show.getId(), movieId, newDuration);
@@ -63,9 +59,9 @@ public class ShowClashChecker {
             if (other.getId().equals(skipShowId)) {
                 continue;
             }
-            int otherDuration = other.getMovieId().equals(changingMovieId)
+            int otherDuration = other.getMovie().getId().equals(changingMovieId)
                     ? newDuration
-                    : durationOf(other.getMovieId());
+                    : other.getMovie().getDurationMinutes();   // movie already loaded by @EntityGraph
             LocalDateTime otherStart = other.getStartTime();
             LocalDateTime otherEnd = otherStart.plusMinutes(otherDuration);
             // each show blocks the screen until its end + buffer;
@@ -76,11 +72,5 @@ public class ShowClashChecker {
             }
         }
         return Optional.empty();
-    }
-
-    private int durationOf(Long movieId) {
-        return movieRepository.findById(movieId)
-                .orElseThrow(() -> new MovieNotFoundException(movieId))
-                .getDurationMinutes();
     }
 }
