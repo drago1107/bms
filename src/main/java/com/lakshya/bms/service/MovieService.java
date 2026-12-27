@@ -17,10 +17,13 @@ import com.lakshya.bms.repository.ShowRepository;
 public class MovieService {
     private final MovieRepository movieRepository;
     private final ShowRepository showRepository;
+    private final ShowClashChecker clashChecker;
 
-    public MovieService(MovieRepository movieRepository, ShowRepository showRepository) {
+    public MovieService(MovieRepository movieRepository, ShowRepository showRepository,
+                        ShowClashChecker clashChecker) {
         this.movieRepository = movieRepository;
         this.showRepository = showRepository;
+        this.clashChecker = clashChecker;
     }
 
     public MovieResponse create(MovieRequest request) {
@@ -42,6 +45,11 @@ public class MovieService {
 
     public MovieResponse update(Long id, MovieRequest request) {
         Movie movie = findOrThrow(id);
+        // rule: a longer movie must not push any of its shows into the next show.
+        // check BEFORE changing anything: the stored object is this same object, so a change is already "saved"
+        if (request.durationMinutes() > movie.getDurationMinutes()) {
+            clashChecker.checkLengthChange(id, request.durationMinutes());
+        }
         movie.setTitle(request.title());
         movie.setLanguage(request.language());
         movie.setDurationMinutes(request.durationMinutes());

@@ -12,7 +12,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 |---|---|---|
 | 1 | Project skeleton + `GET /health` | ✅ |
 | 2A | Movies CRUD with layers (in memory) | ✅ |
-| 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ tested, commit pending | almost done |
+| 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA (swap only the repository) | |
 | 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
 | 5 | Seat booking: transactions, concurrency, locking | |
@@ -605,7 +605,7 @@ result.sort(Comparator.comparing(ShowResponse::startTime));
 
 ---
 
-## 10. Stage 2B part 2, step B: business rules (tested 27 Dec 2026, commit pending)
+## 10. Stage 2B part 2, step B: business rules (done 27 Dec 2026, commit `9fb996c`)
 
 ### 10.1 Prices always stored with 2 decimals
 
@@ -659,7 +659,7 @@ First version used strict `isBefore`, so back-to-back shows (one ends 21:30, nex
 - **Not modelled yet (real India):** 10–25 min of ads before the film (a 2025 consumer court case made PVR print the real film start time), and the **interval** in Indian films. Both make a show occupy the screen longer than the movie's runtime.
 - **DB note:** to find clashes with one indexed query (`start_time < ? AND end_time > ?`), you'd **store** `end_time`. Postgres can even enforce no-overlap itself with an **exclusion constraint** (`EXCLUDE USING gist` on a time range), which also fixes the race in Q2 below. **[Topic: Postgres exclusion constraints / range types]**
 
-### 10.4 Verified results (27 Dec 2026, on your app; buffer tested on a scratch copy)
+### 10.4 Verified results (27 Dec 2026, on your app)
 
 | Request | Result |
 |---|---|
@@ -669,7 +669,7 @@ First version used strict `isBefore`, so back-to-back shows (one ends 21:30, nex
 | Same, **with** the 20 min buffer | `409` |
 | Jawan 18:21–21:10 (exactly 20 min gap) | `201` |
 | Jawan 00:35 (19 min after) / 00:36 (20 min after) | `409` / `201` |
-| `DELETE /movies/2` with a show | `409` expected (to run) |
+| `DELETE /movies/1` with a show | `409` "Cannot delete movie 1: it has 1 show(s). Delete them first." |
 
 Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The message prints `21:30`, not `21:30:00`: `LocalDateTime.toString()` drops zero seconds, so format times yourself when the exact format matters.
 
@@ -685,7 +685,7 @@ Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The
 
 **Q3. `PUT /movies/1` with length 300 after shows exist?** → `200`. Nothing checks clashes on update.
 - `endTime` is derived, so Dune's show now ends at 02:30 and **silently overlaps** Jawan at 00:16.
-- You said "we're not allowing that": the right instinct, but the code doesn't do it yet. Options: re-check that movie's shows for clashes on a length change (409), or block length changes while shows exist. **To do.**
+- You said "we're not allowing that": the right instinct, but the code didn't do it yet. **Fixed in 10.6.**
 
 **Q4. Back-to-back shows realistic?** → No. Your 20 min matches real practice (10.3). ✅
 
@@ -698,10 +698,38 @@ Noticed: no `Connection: close` on 409 (it's a normal answer from our code). The
 - [ ] `BigDecimal` scale, `RoundingMode`
 - [ ] `Integer`/`Long` cache, `==` vs `equals`
 
+### 10.6 Follow-up: changing a movie's length re-checks clashes (27 Dec 2026)
+
+**Bug (Q3 above):** `PUT /movies/1` with a longer length succeeded, and because `endTime` is derived, Dune's show silently ran into the next show.
+
+| Option | Good | Bad |
+|---|---|---|
+| A. Block any length change while shows exist | simplest | blocks harmless typo fixes (166 → 165) |
+| **B. Re-check clashes only when the movie gets longer** ✅ | blocks only what really breaks | more code |
+| C. Allow it, move or cancel the clashing shows | nothing blocked | moves shows people booked; never silently |
+
+- A **shorter** movie ends earlier, so it can't create a clash. Skipping the check is correct and cheaper.
+- **The clash rule moved into its own class, [ShowClashChecker](../src/main/java/com/lakshya/bms/service/ShowClashChecker.java)** (`@Component`), used by both `ShowService` and `MovieService`. Copying it would drift; a service calling a service tangles. One rule, one place (**single responsibility**).
+- `findClash` returns `Optional<Clash>` and doesn't throw. It answers the question; each caller writes its own error message.
+- `Clash` is a `private record` inside the class: a tiny data holder nobody else needs.
+- **The movie's own other shows use the new length too.** A 100 min movie with shows at 10:00 and 12:00 (exactly 20 min gap): making it 101 min clashes with its own 12:00 show.
+- **Check before changing anything.** `InMemoryMovieRepository.findById` returns the **same object** stored in the map, so a setter changes stored data immediately, before `save()`. With no transactions to undo, the check must come first. In Stage 3 JPA behaves the same (**dirty checking**), and `@Transactional` rolls back on an error. **[Topic: JPA dirty checking, @Transactional]**
+- 6 parameters on `findClash` is a smell; bundle them into a record if it grows. **[Topic: parameter object]**
+
+**Verified on your app (27 Dec 2026):**
+
+| Request | Result |
+|---|---|
+| Dune 21:30–00:16, Jawan 00:36 (20 min gap) | both `201` |
+| `PUT` Dune to 170 min (would end 00:20) | `409` "Cannot change length of movie 1 to 170 min: its show 1 at PVR Orion Mall would clash with show 2 ..." |
+| `GET /movies/1` after the 409 | still `166`: nothing changed |
+| `PUT` Dune to 160 min (shorter) | `200`, no check |
+| Scratch copy: own-show clash (100 → 101 min) | `409` naming its own other show |
+
 ---
 
 ## 11. Next
 
-1. Paste the 20 min buffer, run `DELETE /movies/2` (expect 409), commit step B.
-2. Fix Q3: changing a movie's length must not create clashing shows.
+1. ~~Paste the 20 min buffer, check the delete block, commit step B~~ ✅ done (`9fb996c`, both 409s checked on your app after a restart).
+2. ~~Fix Q3: changing a movie's length must not create clashing shows~~ ✅ done (10.6).
 3. Then **Stage 3: PostgreSQL + JPA**: swap the in-memory repositories for real tables; foreign keys, indexes, `ORDER BY` replace code we wrote by hand.
