@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 3: PostgreSQL, JPA and Flyway, Movies and Shows (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 3: PostgreSQL, JPA, Flyway and `@Transactional` (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 ---
@@ -13,7 +13,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 1 | Project skeleton + `GET /health` | ✅ |
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
-| 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅ | ✅ |
+| 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
 | 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
@@ -1222,10 +1222,189 @@ Scratch tests also passed: clash `409`, length change `409`, long theatre `400`,
 
 ---
 
-## 13. Next
+## 13. Stage 3C: `@Transactional` (done 28 Dec 2026, commit `bf3b066`)
+
+**Goal:** a request that writes several rows must happen **completely or not at all**. And learn what Spring and Hibernate do around every write.
+
+### 13.1 The problem: half-done requests
+
+**Real feature:** a theatre manager schedules a whole day in one request: 3 shows. Show 3 clashes.
+- **Saved anyway (bad):** the client gets a 409, fixes show 3, sends all 3 again → shows 1 and 2 now clash with **themselves**. Half-done data, and the client can't easily tell what was saved.
+- **Nothing saved (right):** the request either fully happens or doesn't happen at all.
+
+That's a **transaction**: a group of SQL statements the database treats as **one unit**, ending in `COMMIT` (keep everything) or `ROLLBACK` (undo everything).
+
+| ACID | Meaning | In BMS |
+|---|---|---|
+| **A**tomicity | all or nothing | the batch of shows (13.4) |
+| **C**onsistency | rules (FK, `CHECK`) hold at the end | no orphan show |
+| **I**solation | how much concurrent transactions see of each other | the clash race (13.8 Q4, Stage 5) |
+| **D**urability | once committed, it survives a crash | Postgres writes its log (WAL) to disk before saying OK |
+
+**[Topic: ACID, transactions, WAL]**
+
+### 13.2 What happened before: one transaction per repository call
+
+- Spring Data puts `@Transactional` on its built-in methods (`save`, `findById`, `existsById`, …; `readOnly` for reads).
+- So a service method calling `save` three times made **three separate commits**. Once committed, nothing undoes it.
+- Our derived query methods (`findByMovieIdOrderByStartTime`, …) have **no** transaction at all: they run on a short session in autocommit mode (visible in the transaction log, 13.5).
+
+**`@Transactional` on a service method** = **one** transaction for the whole method. Repository calls inside it **join** it ("Participating in existing transaction") instead of starting their own.
+- Method returns normally → `COMMIT`.
+- A `RuntimeException` (or `Error`) escapes → `ROLLBACK`.
+- A **checked** exception escapes → **`COMMIT`** (13.8 Q2). Change it with `@Transactional(rollbackFor = Exception.class)`.
+
+### 13.3 How it works: a proxy
+
+Spring doesn't change your class. At startup it wraps `ShowService` in a **proxy**: an object with the same methods that the controller gets instead of yours.
+
+```
+controller → [proxy: BEGIN] → your createBatch() → [proxy: COMMIT, or ROLLBACK on RuntimeException]
+```
+- Only calls that **go through the proxy** get a transaction.
+- A method calling **another method of the same class** (`this.create()`) skips the proxy → its `@Transactional` is **ignored**. That's **self-invocation** (13.8 Q3).
+- Also ignored: `@Transactional` on `private` methods (the proxy can't override them).
+- Same mechanism behind `@Cacheable`, `@Async`, Spring Security's `@PreAuthorize`. **[Topic: Spring AOP, proxies, self-invocation]**
+
+### 13.4 The code
+
+**1. [ShowBatchRequest](../src/main/java/com/lakshya/bms/dto/ShowBatchRequest.java)** (new):
+```java
+public record ShowBatchRequest(
+        @NotEmpty @Size(max = 50)
+        List<@NotNull @Valid ShowRequest> shows) {}
+```
+- **Why a record around the list:** a bare `List<ShowRequest>` body is validated by a different mechanism (method validation) that throws an exception our handler doesn't catch. Inside a record, errors come out as `shows[1].price` through the existing `MethodArgumentNotValidException` handler.
+- **`List<@Valid ShowRequest>`**: annotations on the **type inside** the list = validate every element (container element validation).
+- **`@Size(max = 50)`**: one transaction with 10,000 inserts would hold a database connection (and row locks) for a long time. Limit what one request can do.
+
+**2. [ShowService](../src/main/java/com/lakshya/bms/service/ShowService.java)**
+```java
+@Transactional
+public List<ShowResponse> createBatch(Long movieId, List<ShowRequest> requests) {
+    Movie movie = findMovieOrThrow(movieId);
+    for (int i = 0; i < requests.size(); i++) {
+        try {
+            result.add(ShowResponse.from(createShow(movie, requests.get(i))));
+        } catch (ConflictException e) {
+            throw new ConflictException("shows[" + i + "]: " + e.getMessage());
+        }
+    }
+    ...
+}
+```
+- `create` and `createBatch` share a **private** helper `createShow` (clash check + insert). They don't call each other: `createBatch` calling `this.create()` would be self-invocation (13.3).
+- **Catch and re-throw** only adds *which* show failed. The exception still escapes, so the transaction still rolls back. Catching **without** re-throwing would end the method normally and **commit** half the batch.
+- `shows[i]` uses the same 0-based style as the validation errors (`shows[1].price`).
+- **The clash check sees earlier shows of the same batch.** With `IDENTITY` ids, `save()` runs the `INSERT` immediately (Hibernate needs the id), and later queries **in the same transaction** see those rows. Other transactions don't, until commit. Tested: a batch whose 2nd show overlaps its 1st → `409 shows[1]`.
+- `@Transactional` also on `create` and `delete`: one method = one unit, one connection.
+- **Reads stay without `@Transactional`.** Many teams use `@Transactional(readOnly = true)` on reads. Tradeoff: the session would stay open for the whole method, so a forgotten `@EntityGraph` would silently become N+1 instead of the loud `LazyInitializationException` from 12.4. We keep the loud error while learning.
+
+**3. [MovieService](../src/main/java/com/lakshya/bms/service/MovieService.java)**: `@Transactional` on `create`, `update`, `delete`; `update` has **no `save()`** (13.6).
+
+**4. [ShowController](../src/main/java/com/lakshya/bms/controller/ShowController.java)**: `POST /movies/{movieId}/shows/batch` → `201` + list.
+- **No `Location` header:** it points to **one** new resource; a batch makes several. The body lists every new show with its id.
+- *Why `/batch` and not an array posted to `/shows`?* One URL accepting two body shapes is confusing for clients and docs.
+
+**5. [application.properties](../src/main/resources/application.properties)**: `logging.level.org.springframework.orm.jpa.JpaTransactionManager=DEBUG` prints every BEGIN / join / COMMIT / ROLLBACK.
+
+### 13.5 Reading the transaction log
+
+**A failed batch** (2nd show clashes), from the app log, shortened:
+```
+Creating new transaction with name [...ShowService.createBatch]: PROPAGATION_REQUIRED,ISOLATION_DEFAULT
+Participating in existing transaction          ← findById joins
+select ... from movies where id=?
+select ... from shows join movies ... where theatre=?
+Participating in existing transaction          ← save joins
+insert into shows ...
+select ... from shows join movies ... where theatre=?
+Initiating transaction rollback                ← ConflictException escaped
+Rolling back JPA transaction
+```
+- **`PROPAGATION_REQUIRED`** (the default): join a transaction if one exists, else start one. Others exist, e.g. `REQUIRES_NEW` (always a separate, inner transaction: used for audit logs that must be saved even if the main work fails). **[Topic: transaction propagation]**
+- **`ISOLATION_DEFAULT`** = the database's default. Postgres: **`READ COMMITTED`** (13.8 Q4). **[Topic: isolation levels]**
+
+**A `GET` list** (no `@Transactional`): `existsById` gets its own `readOnly` transaction (Spring Data's), then the derived query runs with no transaction line at all.
+
+### 13.6 Dirty checking: `update` without `save()`
+
+1. `findOrThrow` loads the movie **inside** the transaction → it's **managed**: Hibernate keeps a snapshot of the values it loaded.
+2. The setters change only the Java object. No SQL yet.
+3. At commit, Hibernate **flushes**: compares every field with the snapshot; something changed (**dirty**) → `UPDATE`.
+
+**Tested, SQL per `PUT /movies/1`:**
+
+| Code | Queries |
+|---|---|
+| Before (no transaction, `save()`) | `select` + `select` + `update` |
+| After (`@Transactional`, no `save()`) | `select` + `update` |
+
+- **Why the extra select before:** without a transaction, `findById`'s session closed right away, so the movie was **detached**. `save()` on a detached entity = `merge`: load the row again, copy the fields over, update.
+- In the log the `update` appears **after** "Committing": the flush happens during commit.
+- Hibernate updates **all** columns by default, not just the changed one (keeps one cached SQL statement per entity). `@DynamicUpdate` changes that.
+- **Entity states:** **new** (`new Movie(...)`, Hibernate doesn't know it) → **managed** (saved or loaded inside an open session; changes tracked) → **detached** (session closed; changes ignored unless merged) → **removed**.
+- **Trap:** inside a transaction, *any* setter on a managed entity gets saved, even one you meant as a temporary change. That's why the length check still runs **before** the setters (10.6): clear intent, and nothing to undo.
+
+**[Topic: JPA entity states, dirty checking, flush, merge]**
+
+### 13.7 Verified results (28 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Batch of 3, 3rd clashes with PVR 21:30 | `409 "shows[2]: Theatre PVR Orion Mall already has show 1 ..."` |
+| List afterwards | only the 2 old shows: the 2 Cinepolis inserts were **rolled back** |
+| Good batch of 2 | `201`, ids **5 and 6** |
+| `PUT` title → "Dune: Part One" | `200`; `select title from movies` in Postgres shows the new title: written by dirty checking, no `save()` |
+| Batch with a bad 2nd show | `400` `shows[1].price`, `shows[1].theatre` |
+
+- **Ids 5 and 6, not 3 and 4:** the rolled-back inserts used 3 and 4. A rollback undoes rows, **never the sequence**. If it gave ids back, two concurrent transactions could get the same id. Never use ids as a count (also 11.7).
+- **The 400 batch used no ids:** validation runs **before** the service, so no transaction started.
+- Scratch copy also: empty list → `400 "shows must not be empty"`; movie 99 → `404`; a batch whose 2nd show overlaps its 1st → `409 shows[1]`.
+
+### 13.8 Quiz answers (`@Transactional`): 3 right, 1 new lesson
+
+**Q1. Remove `@Transactional` from `createBatch`, send the clashing batch?** → "adds the correct non-clashing shows, leaves the clashing one: half the request processed" ✅
+- Every `save` is its own committed transaction; nothing can undo shows 0 and 1 when show 2 fails.
+
+**Q2. A checked exception (`IOException`) after the inserts: rollback or commit?** → you said rollback. ❌ **Commit.**
+- Tested: the client got `500`, the log said `Initiating transaction commit`, and **both shows stayed** in the database.
+- **Spring's default:** roll back on `RuntimeException` and `Error` only. The reason is historical (EJB): a checked exception was seen as a "business outcome" the caller expects and handles, not a failure.
+- **Fixes:** `@Transactional(rollbackFor = Exception.class)`, or (Spring's convention, and ours) use unchecked exceptions: `ConflictException`, `NotFoundException` all extend `RuntimeException`.
+- A classic interview trap: "the request failed with 500 but the data was saved".
+
+**Q3. `createBatch` without `@Transactional` calls `this.create()`, which has it. Rolls back?** → "no" ✅. Why, two reasons:
+1. **Self-invocation:** `this.create()` doesn't go through the proxy, so its `@Transactional` is **ignored**. Tested: the log shows only `SimpleJpaRepository.findById` / `.save` transactions, never `ShowService.create`.
+2. Even through the proxy, each `create` would start and commit **its own** transaction (`REQUIRED` with nothing to join). Still half-done.
+- Tested: 409, but the 2 INOX shows **stayed**.
+- **Fixes:** put `@Transactional` on the **outer** method (what we did), or move the inner method to another bean. Never rely on annotations of methods called on `this`.
+
+**Q4. Two clashing POSTs at the same moment, `create` is `@Transactional`. Double booking stopped?** → "no" ✅. Why:
+- Postgres runs at **`READ COMMITTED`**: each statement sees only data **committed** before it started.
+- Request A: check (no clash) → insert (not committed yet). Request B, at the same time: check → **can't see A's uncommitted insert** → no clash → insert. Both commit.
+- Tested with a 2 s pause between check and insert: **both `201`**, PVR 21:30 and 22:00 both saved: a double-booked screen.
+- **A transaction gives atomicity, not protection from concurrent requests.** Fixes, Stage 5:
+  - a database **exclusion constraint** (`EXCLUDE USING gist` on theatre + time range): Postgres itself refuses the second insert;
+  - **locking**: `SELECT ... FOR UPDATE` on a theatre row, or a Postgres advisory lock, so requests for one theatre take turns;
+  - **`SERIALIZABLE`** isolation: Postgres detects the conflict and fails one transaction; the app retries it.
+- **[Topic: isolation levels (READ COMMITTED, REPEATABLE READ, SERIALIZABLE), lost updates, write skew]**
+
+**New topics:**
+- [ ] ACID, `COMMIT` / `ROLLBACK`, WAL
+- [ ] Spring AOP proxies, self-invocation
+- [ ] Rollback rules: unchecked vs checked, `rollbackFor`
+- [ ] Propagation: `REQUIRED`, `REQUIRES_NEW`
+- [ ] Isolation levels, write skew
+- [ ] JPA entity states, dirty checking, flush, merge
+- [ ] Container element validation (`List<@Valid T>`)
+- [ ] `@Transactional(readOnly = true)` tradeoffs
+
+---
+
+## 14. Next
 
 1. ~~Stage 3A: Movies on PostgreSQL~~ ✅ (`998a7d7`)
 2. ~~Stage 3B: Shows on PostgreSQL with a foreign key~~ ✅ (`da988ee`)
-3. **`@Transactional`**: what a transaction is, rollback on errors, dirty checking (10.6 mentioned it). Needed before Stage 5.
-4. Then **Stage 4: the full domain**: Theatre and Screen entities with **ids** (fixes the free-text theatre name from 10.5 Q1), Seat, Booking; time zones per theatre; Java streams.
-5. Later: Stage 5 fixes the clash-check race with a database exclusion constraint or row lock; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
+3. ~~Stage 3C: `@Transactional`~~ ✅ (`bf3b066`)
+4. **Stage 4: the full domain**: Theatre and Screen entities with **ids** (fixes the free-text theatre name from 10.5 Q1), Seat, Booking; time zones per theatre; Java streams.
+5. Later: Stage 5 fixes the clash-check race (13.8 Q4) with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
