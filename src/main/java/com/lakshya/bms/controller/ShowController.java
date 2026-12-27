@@ -3,6 +3,7 @@ package com.lakshya.bms.controller;
 import java.net.URI;
 import java.util.List;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.lakshya.bms.dto.ShowBatchRequest;
 import com.lakshya.bms.dto.ShowRequest;
 import com.lakshya.bms.dto.ShowResponse;
 import com.lakshya.bms.service.ShowService;
@@ -31,6 +33,13 @@ public class ShowController {
                                                @Valid @RequestBody ShowRequest request) {
         ShowResponse created = showService.create(movieId, request);
         return ResponseEntity.created(URI.create("/shows/" + created.id())).body(created);
+    }
+
+    // many shows at once, in ONE transaction: all are created, or none
+    @PostMapping("/movies/{movieId}/shows/batch")
+    public ResponseEntity<List<ShowResponse>> createBatch(@PathVariable Long movieId,
+                                                          @Valid @RequestBody ShowBatchRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(showService.createBatch(movieId, request.shows()));
     }
 
     // all shows of one movie

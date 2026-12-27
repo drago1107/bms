@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.Sort;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.lakshya.bms.dto.MovieRequest;
 import com.lakshya.bms.dto.MovieResponse;
@@ -26,7 +27,7 @@ public class MovieService {
         this.showRepository = showRepository;
         this.clashChecker = clashChecker;
     }
-
+    @Transactional
     public MovieResponse create(MovieRequest request) {
         Movie movie = new Movie(request.title(), request.language(), request.durationMinutes(), request.genre());
         return MovieResponse.from(movieRepository.save(movie));
@@ -44,10 +45,10 @@ public class MovieService {
         return MovieResponse.from(findOrThrow(id));
     }
 
+    @Transactional
     public MovieResponse update(Long id, MovieRequest request) {
-        Movie movie = findOrThrow(id);
-        // rule: a longer movie must not push any of its shows into the next show.
-        // check BEFORE changing anything: the stored object is this same object, so a change is already "saved"
+        Movie movie = findOrThrow(id);   // inside the transaction: a MANAGED entity, Hibernate watches its fields
+        // rule: a longer movie must not push any of its shows into the next show (check before changing anything)
         if (request.durationMinutes() > movie.getDurationMinutes()) {
             clashChecker.checkLengthChange(id, request.durationMinutes());
         }
@@ -55,9 +56,11 @@ public class MovieService {
         movie.setLanguage(request.language());
         movie.setDurationMinutes(request.durationMinutes());
         movie.setGenre(request.genre());
-        return MovieResponse.from(movieRepository.save(movie));
+        // no save(): at commit Hibernate compares the fields with what it loaded and runs the UPDATE (dirty checking)
+        return MovieResponse.from(movie);
     }
 
+    @Transactional
     public void delete(Long id) {
         if (!movieRepository.existsById(id)) {
             throw new MovieNotFoundException(id);
