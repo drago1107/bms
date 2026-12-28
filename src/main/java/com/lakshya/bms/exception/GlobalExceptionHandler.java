@@ -27,6 +27,14 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(404, ex.getMessage()));
     }
 
+    // the request breaks a rule that annotations can't express (e.g. the same row twice in a layout)
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ErrorResponse> handleBadRequest(BadRequestException ex) {
+        return ResponseEntity
+                .badRequest()
+                .body(new ErrorResponse(400, ex.getMessage()));
+    }
+    
     // valid request, but it clashes with existing data (overlapping show, movie still has shows)
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex) {
