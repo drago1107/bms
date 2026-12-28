@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 4A: theatres and screens (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 4B: seat layouts (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 **Contents:**
@@ -18,7 +18,8 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 12 | Stage 3B | foreign keys, indexes, `@ManyToOne` LAZY, N+1, `@EntityGraph` |
 | 13 | Stage 3C | `@Transactional`, rollback, proxies, dirty checking, isolation |
 | 14 | Stage 4A | theatres + screens, data migration, transactional DDL, streams |
-| 15 | Next | |
+| 15 | Stage 4B | seat layouts, enum `STRING`, SEQUENCE ids + JDBC batching, JPQL, `groupingBy` |
+| 16 | Next | |
 
 ---
 
@@ -30,7 +31,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
-| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B), time zones (4C), Bookings (4D); streams | in progress |
+| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C), time zones (4D), Bookings (4E); streams | in progress |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
@@ -1655,10 +1656,224 @@ Scratch copy also: screen 99 → `404`, missing `screenId` → `400`, theatre 99
 
 ---
 
-## 15. Next
+## 15. Stage 4B: Seat layouts (done 28 Dec 2026, commit `96775d7`)
+
+**Goal:** every screen gets a seat layout: rows (A, B, … AA), seat numbers and a seat type. Bookings (4E) will point to **one exact seat**, so each seat is a real row with its own id.
+
+**The Stage 4 plan changed.** Prices per seat type change how shows work, so they became their own step:
+
+| Step | What |
+|---|---|
+| 4A ✅ | theatres + screens |
+| **4B** ✅ | seat layout of each screen: rows, numbers, types |
+| 4C | prices per seat type for each show (CLASSIC ₹250, RECLINER ₹600) |
+| 4D | time zones per theatre |
+| 4E | bookings |
+
+### 15.1 The design
+
+**The request is row by row; the server expands it into seats:**
+```json
+{"rows":[{"label":"A","seats":14,"type":"CLASSIC"}, {"label":"L","seats":8,"type":"RECLINER"}]}
+```
+→ seats A-1 … A-14, L-1 … L-8, one database row each.
+
+| Decision | Why | Tradeoff / alternative |
+|---|---|---|
+| One row per seat in a `seats` table | bookings need a seat id to point to | 300 rows per screen (fine, and fast with batching, 15.3) |
+| Layout is **set once** (a second one → `409`) | bookings will point to seats; changing seats later needs its own design | later: disable seats instead of deleting them |
+| Seat types as a Java `enum`, stored as **text** | fixed list, checked by Java and by Postgres | a `seat_types` table would let each theatre name its own ("Royal Recliner"), at the cost of more tables |
+| Column `row_label`, not `row` | `ROW` is a **reserved word** in SQL; using it as a name gives confusing errors | — |
+| No aisles or gaps | keeps it simple | real seat maps have gaps (seats 1–4, gap, 5–12); add a column when needed |
+
+**[V4__seats.sql](../src/main/resources/db/migration/V4__seats.sql):**
+```sql
+CREATE SEQUENCE seats_id_seq INCREMENT BY 50;
+CREATE TABLE seats (
+    id          BIGINT      PRIMARY KEY DEFAULT nextval('seats_id_seq'),
+    screen_id   BIGINT      NOT NULL REFERENCES screens (id),
+    row_label   VARCHAR(2)  NOT NULL CHECK (row_label ~ '^[A-Z]{1,2}$'),
+    seat_number INTEGER     NOT NULL CHECK (seat_number BETWEEN 1 AND 100),
+    seat_type   VARCHAR(20) NOT NULL CHECK (seat_type IN ('CLASSIC', 'PRIME', 'RECLINER')),
+    CONSTRAINT uq_seats_screen_row_number UNIQUE (screen_id, row_label, seat_number)
+);
+ALTER SEQUENCE seats_id_seq OWNED BY seats.id;
+```
+- `~ '^[A-Z]{1,2}$'` is Postgres's **regex match**: one or two capital letters.
+- **The unique constraint does two jobs:** no two "A-7" seats on one screen, and, because `screen_id` comes first (leftmost prefix, 12.2), it serves as the index for the foreign key. No separate `screen_id` index.
+- `OWNED BY`: dropping the table also drops its sequence.
+- No backup this time: V4 only **adds** a table and touches no existing data.
+
+### 15.2 Enums: always `STRING`, never `ORDINAL`
+
+```java
+@Enumerated(EnumType.STRING)   // stores "RECLINER", not 2
+private SeatType seatType;
+```
+JPA's default (`ORDINAL`) stores the enum's **position**. Add `GOLD` between CLASSIC and PRIME and old data silently changes meaning:
+
+| Stored | Before (CLASSIC, PRIME, RECLINER) | After adding GOLD |
+|---|---|---|
+| 0 | CLASSIC | CLASSIC |
+| 1 | PRIME | **GOLD** ❌ |
+| 2 | RECLINER | **PRIME** ❌ |
+
+No error, no warning, just wrong data (and later wrong prices). `STRING` stores the name, so reordering or adding values can't shift old rows. The database `CHECK` is the second layer: plain SQL with `'GOLD'` → `violates check constraint "seats_seat_type_check"` (tested). Renaming a value still needs a migration (`UPDATE seats SET seat_type = ...`).
+
+**[Topic: JPA enum mapping, STRING vs ORDINAL, AttributeConverter]**
+
+### 15.3 IDENTITY vs SEQUENCE: inserting 300 seats fast
+
+**The problem:** a layout is hundreds of rows in one request.
+
+- **IDENTITY** (movies, shows): Postgres creates the id **inside** the INSERT. Hibernate tracks every saved entity by its id, so it must send each INSERT immediately and read the id back. One statement at a time → **Hibernate turns batching off** for IDENTITY entities. 300 seats = 300 round trips.
+- **SEQUENCE with `allocationSize = 50`**: Hibernate asks Postgres for ids **in blocks of 50** (one `nextval` call), assigns them in Java, and holds the INSERTs until it can send **50 in one JDBC batch**. 300 seats = 6 batches.
+
+```java
+@Id
+@GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "seat_id_gen")
+@SequenceGenerator(name = "seat_id_gen", sequenceName = "seats_id_seq", allocationSize = 50)
+private Long id;
+```
+```properties
+spring.jpa.properties.hibernate.jdbc.batch_size=50
+spring.jpa.properties.hibernate.order_inserts=true   # group INSERTs by table so batches stay full
+```
+
+**Measured on the scratch database** (300 seats per request, 4 screens, steady-state time; batches seen with `logging.level.org.hibernate.orm.jdbc.batch=TRACE`):
+
+| Ids | JDBC batches | Time per 300 seats |
+|---|---|---|
+| IDENTITY (+ `batch_size=50`, which it can't use) | **0** | ~75–81 ms |
+| SEQUENCE + `batch_size=50` ✅ | **24** for 1,200 seats (`Executing JDBC batch (50 / 50)`) | ~17–26 ms (about 4x faster) |
+| + driver's `reWriteBatchedInserts=true` (merges a batch into one multi-row INSERT) | 24 | ~28 ms: no gain on localhost, left out |
+
+- That was **localhost**, where a round trip costs microseconds. Over a real network (~1 ms each): IDENTITY ≈ 300+ ms vs ~6 ms of round trips.
+- **`INCREMENT BY 50` must equal `allocationSize = 50`.** Hibernate assumes each `nextval` gives it a block of that size; if the numbers differ, ids can collide or jump.
+- **The pooled optimizer and `last_value = 51`:** on start, Hibernate called `nextval` twice (1, then 51) and reserved ids **1–50**. The 28 seats used 1–28; 29–50 stay in the app's memory and are lost on restart (gaps are normal, like 13.7).
+- **Safe with other writers:** a direct SQL insert takes the **next** `nextval` (101 now), always past Hibernate's reserved block, so they can't collide (tested on scratch).
+- **Why not SEQUENCE everywhere?** Movies and shows are created one at a time; nothing to batch. Use SEQUENCE where you insert **many rows at once**.
+
+**[Topic: IDENTITY vs SEQUENCE, JDBC batching, Hibernate pooled optimizer, reWriteBatchedInserts]**: a common JPA interview question.
+
+### 15.4 The code, file by file
+
+**[SeatType](../src/main/java/com/lakshya/bms/entity/SeatType.java):** `enum { CLASSIC, PRIME, RECLINER }`.
+
+**[Seat](../src/main/java/com/lakshya/bms/entity/Seat.java):** SEQUENCE id (15.3), `@ManyToOne(fetch = LAZY, optional = false) Screen screen`, `rowLabel`, `seatNumber`, `@Enumerated(STRING) seatType`. Getters only, no setters: seats don't change once created.
+
+**[SeatRepository](../src/main/java/com/lakshya/bms/repository/SeatRepository.java):**
+```java
+boolean existsByScreenId(Long screenId);
+
+@Query("select s from Seat s where s.screen.id = :screenId "
+        + "order by length(s.rowLabel), s.rowLabel, s.seatNumber")
+List<Seat> findLayout(@Param("screenId") Long screenId);
+```
+- **Why `@Query`:** a method name can't say "order by the label's length". Text order would give A, AA, B…; length first gives A, B, … Z, AA.
+- **JPQL** uses entity and field names (`Seat`, `s.rowLabel`), not table and column names; Hibernate turns it into SQL.
+- `:screenId` is a **named bind parameter**, filled from `@Param`: still safe from SQL injection (11.5).
+
+**DTOs:**
+- [SeatRowRequest](../src/main/java/com/lakshya/bms/dto/SeatRowRequest.java): `@Pattern(regexp = "[A-Z]{1,2}") label`, `@Positive @Max(100) seats`, `@NotNull SeatType type`. The limits match the database CHECKs.
+- [SeatLayoutRequest](../src/main/java/com/lakshya/bms/dto/SeatLayoutRequest.java): `@NotEmpty @Size(max = 50) List<@NotNull @Valid SeatRowRequest> rows` (same pattern as the show batch, 13.4).
+- `SeatResponse(id, number, type)`, `SeatRowResponse(label, seats)`, `SeatMapResponse(screenId, totalSeats, seatsByType, rows)`: what a seat-selection page needs.
+
+**[BadRequestException](../src/main/java/com/lakshya/bms/exception/BadRequestException.java)** + a handler in `GlobalExceptionHandler` → `400`. For rules annotations can't express because they compare items with each other ("row A appears twice").
+
+**[SeatService](../src/main/java/com/lakshya/bms/service/SeatService.java)**, `@Transactional createLayout`:
+1. Load the screen (404 if missing).
+2. `existsByScreenId` → `409 "Screen 4 already has a seat layout"`.
+3. Loop over rows: `if (!seenRows.add(row.label()))` → 400. `Set.add` returns `false` for a duplicate, so one line both checks and records.
+4. Build every `Seat`, `saveAll(seats)` → batched INSERTs.
+5. Re-read with `findLayout`. Inside the same transaction, Hibernate first **flushes** the pending INSERTs, then the query returns the seats sorted. One extra query, but the response always matches `GET`.
+
+**The seat map with streams (`toSeatMap`):**
+```java
+Map<String, List<SeatResponse>> seatsByRow = seats.stream()
+        .collect(Collectors.groupingBy(
+                Seat::getRowLabel,                     // key: the row label
+                LinkedHashMap::new,                    // keep rows in arrival (sorted) order
+                Collectors.mapping(SeatResponse::from, Collectors.toList())));   // value: that row's seats
+
+Map<SeatType, Long> seatsByType = seats.stream()
+        .collect(Collectors.groupingBy(Seat::getSeatType,
+                () -> new EnumMap<>(SeatType.class),   // keys in enum order: CLASSIC, PRIME, RECLINER
+                Collectors.counting()));
+```
+- **`groupingBy`** = put items into buckets by a key, like SQL's `GROUP BY`.
+- **`mapping`** converts each item while it goes into its bucket; **`counting`** counts the bucket instead.
+- **`LinkedHashMap`** remembers insertion order; a plain `HashMap` orders by hash (see 15.6 Q4).
+- **`EnumMap`** is a map made for enum keys: fast (an array inside) and always in the enum's order.
+
+**[SeatController](../src/main/java/com/lakshya/bms/controller/SeatController.java):**
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `POST /screens/{id}/seats` | `201` + `Location: /screens/{id}/seats` + the seat map | `400` (validation, duplicate row), `404` screen, `409` layout exists |
+| `GET /screens/{id}/seats` | `200` (an empty screen gives `totalSeats: 0`) | `404` |
+
+### 15.5 Verified results (28 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Startup | V4 applied (version 4, "seats", in `flyway_schema_history`) |
+| First curl, sent while the app was still restarting | **empty output**: nothing on port 8080 yet, and `-s` hides curl's "Failed to connect" error. Use `-sS` (silent, but **S**hows errors) |
+| Layout for screen 4 (Audi 2), rows sent as L, A, B, C, AA, Z | `201`, `totalSeats: 28`, rows **A, B, C, L, Z, AA**, `{"CLASSIC":18,"PRIME":6,"RECLINER":4}` |
+| Seat ids | row L got ids 1–4, A got 5–10, AA 23–25: ids follow **insert order** (request order); display order comes from the `ORDER BY`. Never sort by id for meaning |
+| Second layout for screen 4 | `409 "Screen 4 already has a seat layout"` |
+| Row A twice (screen 3) | `400 "Row A appears more than once"`, nothing saved |
+| `{"label":"a1","seats":0}` | `400` with `rows[0].label`, `rows[0].seats`, `rows[0].type` |
+| `\d seats` | 3 CHECKs (Postgres shows `IN (...)` as `= ANY (ARRAY[...])`), `uq_seats_screen_row_number`, FK `seats_screen_id_fkey`, `id` default `nextval('seats_id_seq')` |
+| `select last_value from seats_id_seq` | `51` (15.3) |
+
+Scratch copy also: screen 99 → `404` (POST and GET), empty `rows` → `400`, plain-SQL duplicate seat → `uq_seats_screen_row_number` violation.
+
+**Things noticed:**
+- **Duplicate row check vs the database:** without `seenRows`, the second row A would still fail at `saveAll` (unique constraint) as a generic `409`. The Java check isn't for safety; it's for a **clear message and the right status** (the request is wrong by itself → 400, not a conflict with stored data → 409).
+- **The same check-then-act race as 13.8 Q4:** two layout POSTs at once for an empty screen can both pass `existsByScreenId`. If they share a seat (both have A-1), the unique constraint rejects one and its whole transaction rolls back. If they share none (one sends only row A, the other only B), both succeed → a mixed layout. Stage 5 fixes it with locking.
+- **Lowercase enum values:** `"type":"prime"` or `"GOLD"` → `400 "Request body is missing or is not valid JSON"`. Jackson matches enum names exactly, and our handler gives one generic message for every unreadable body (8.3). See 15.6 Q3.
+
+### 15.6 Quiz answers (Stage 4B): 0.5 of 4
+
+**Q1. `ORDINAL`, then `GOLD` added between CLASSIC and PRIME: what happens to existing seats?** → "nothing should happen". ❌ Nothing changes **in the database**, which is exactly the problem: the stored 1s now read as GOLD and the 2s as PRIME (table in 15.2). Silent corruption. One-liner: **"ORDINAL breaks on reorder."**
+
+**Q2. IDENTITY ids + `batch_size=50`: how many INSERT round trips for 300 seats?** → "6". ❌ **300.** Hibernate must know each entity's id the moment it's saved, and with IDENTITY only the INSERT itself produces it, so every INSERT goes out alone and batching is silently disabled. Measured: 0 batches (15.3). One-liner: **"IDENTITY disables batching."**
+
+**Q3. Why does `"type":"prime"` fail, and what's weak about the message?** → "the enum value is uppercase; it could say 'did you mean PRIME'". ✅ Half.
+- Jackson turns JSON text into an enum by **exact name match** (case-sensitive), before validation runs.
+- Weak message: it doesn't say **which field** or **what's allowed**. Better: `rows[0].type: "prime" is not one of CLASSIC, PRIME, RECLINER`.
+- Two fixes: (a) in the handler, look inside the `HttpMessageNotReadableException` for Jackson's `InvalidFormatException` (it knows the field path, the bad value and the target type) and build that message; (b) accept any case with Jackson's `ACCEPT_CASE_INSENSITIVE_ENUMS`. Tradeoff: friendlier but a looser API.
+
+**Q4. A plain `groupingBy(Seat::getRowLabel)` without `LinkedHashMap::new`?** → "idk". It uses a **HashMap**, which orders keys by their hash bucket, not by arrival:
+
+| Label | `hashCode()` | Bucket (of 16) |
+|---|---|---|
+| AA | 2080 | **0** |
+| A | 65 | 1 |
+| B | 66 | 2 |
+| C | 67 | 3 |
+| Z | 90 | 10 |
+| L | 76 | 12 |
+
+→ rows come back **AA, A, B, C, Z, L**, wasting the SQL sort. Seats inside a row stay sorted (each value is a list). Never rely on `HashMap` order; it can also change as the map grows.
+
+**New topics (Stage 4B):**
+- [ ] JPA enum mapping: `STRING` vs `ORDINAL`, `AttributeConverter`
+- [ ] SQL reserved words; Postgres regex `~`
+- [ ] IDENTITY vs SEQUENCE, `allocationSize`, pooled optimizer
+- [ ] JDBC batching: `batch_size`, `order_inserts`, `reWriteBatchedInserts`
+- [ ] JPQL `@Query`, named parameters, flush before query
+- [ ] `Collectors.groupingBy` / `mapping` / `counting`, `LinkedHashMap`, `EnumMap`, `HashMap` ordering
+- [ ] Better errors for bad enum values (`InvalidFormatException`)
+
+---
+
+## 16. Next
 
 1. ~~Stage 3: PostgreSQL, JPA, Flyway, `@Transactional`~~ ✅ (`998a7d7`, `da988ee`, `bf3b066`)
 2. ~~Stage 4A: theatres and screens~~ ✅ (`8977c0c`)
-3. **Stage 4B: seats**: the seat layout of each screen (rows A, B, C…, numbers), seat types (recliner / prime / classic) and a price per type for each show.
-4. Then 4C (time zones per theatre) and 4D (bookings).
-5. Later: Stage 5 fixes the clash-check race (13.8 Q4) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
+3. ~~Stage 4B: seat layouts~~ ✅ (`96775d7`)
+4. **Stage 4C: prices per seat type for each show**: a `show_prices` table (show, seat type, price), moving each existing show's single `price` into it.
+5. Then 4D (time zones per theatre) and 4E (bookings).
+6. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
