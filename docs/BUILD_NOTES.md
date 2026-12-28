@@ -1,8 +1,24 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 3: PostgreSQL, JPA, Flyway and `@Transactional` (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 4A: theatres and screens (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
+
+**Contents:**
+
+| § | Stage | Main ideas |
+|---|---|---|
+| 1 | Setup | JDK, Spring Initializr, Maven |
+| 2 | Stage 1 | app start, beans, dependency injection, `GET /health` |
+| 3–7 | Stage 2A | layers, DTOs, records, repository interface, errors, REST status codes |
+| 8 | Stage 2B part 1 | Bean Validation, `@Valid`, all errors at once |
+| 9 | Stage 2B part 2, step A | Shows API, nested URLs, `LocalDateTime`, `BigDecimal` |
+| 10 | Stage 2B part 2, step B | 409 rules, clash check, cleaning buffer, `ShowClashChecker` |
+| 11 | Stage 3A | Docker Postgres, JPA/Hibernate, Flyway, secrets |
+| 12 | Stage 3B | foreign keys, indexes, `@ManyToOne` LAZY, N+1, `@EntityGraph` |
+| 13 | Stage 3C | `@Transactional`, rollback, proxies, dirty checking, isolation |
+| 14 | Stage 4A | theatres + screens, data migration, transactional DDL, streams |
+| 15 | Next | |
 
 ---
 
@@ -14,7 +30,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
-| 4 | Full domain: Theatre, Screen, Show, Seat, Booking; streams | |
+| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B), time zones (4C), Bookings (4D); streams | in progress |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
@@ -1401,10 +1417,248 @@ Rolling back JPA transaction
 
 ---
 
-## 14. Next
+## 14. Stage 4A: Theatres and Screens (done 28 Dec 2026, commit `8977c0c`)
 
-1. ~~Stage 3A: Movies on PostgreSQL~~ ✅ (`998a7d7`)
-2. ~~Stage 3B: Shows on PostgreSQL with a foreign key~~ ✅ (`da988ee`)
-3. ~~Stage 3C: `@Transactional`~~ ✅ (`bf3b066`)
-4. **Stage 4: the full domain**: Theatre and Screen entities with **ids** (fixes the free-text theatre name from 10.5 Q1), Seat, Booking; time zones per theatre; Java streams.
-5. Later: Stage 5 fixes the clash-check race (13.8 Q4) with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
+**Goal:** stop using a typed-in theatre name. A show now belongs to a real **screen**, and a screen belongs to a real **theatre**.
+
+### 14.1 The two problems this fixes
+
+1. **Free text as an identity (10.5 Q1).** `"PVR Orion Mall"` and `"pvr orion mall "` were two different theatres, so the clash check missed them. Never use free text to identify something; use an id.
+2. **A bug we hadn't hit yet: clashes per theatre, not per screen.** PVR Orion Mall has 11 screens, but our rule allowed only **one show at a time in the whole mall**. Real cinemas run many shows at once, one per screen.
+
+**The Stage 4 plan:**
+
+| Step | What |
+|---|---|
+| **4A** ✅ | Theatre + Screen tables; shows point to a screen |
+| 4B | Seats: rows and numbers per screen, seat types and prices |
+| 4C | Time zones per theatre |
+| 4D | Bookings (Stage 5 then stops two people grabbing one seat) |
+
+### 14.2 The design
+
+```
+theatres 1 ──< screens 1 ──< shows >── 1 movies
+```
+(one theatre has many screens, one screen has many shows, each show has one movie)
+
+| Decision | Why | Tradeoff / alternative |
+|---|---|---|
+| Two tables, `@ManyToOne` at each step | the same pattern as Show → Movie (12.3) | — |
+| Theatre name unique **per city** | PVR Orion Mall can exist in Bengaluru and Mumbai | a real system would also store an address |
+| Screen name unique **per theatre** | every theatre has a "Screen 1" | — |
+| Shows sorted by id for screens | text sorting puts "Screen 10" before "Screen 2" | a `display_order` column later |
+| No DELETE for theatres/screens yet | the foreign keys would block it while shows exist | later step |
+
+**Uniqueness that ignores letter case, enforced by Postgres:**
+```sql
+CREATE UNIQUE INDEX uq_theatres_name_city ON theatres (lower(name), lower(city));
+CREATE UNIQUE INDEX uq_screens_theatre_name ON screens (theatre_id, lower(name));
+```
+- An **expression index** stores the result of `lower(name)`, not the raw text, so `'PVR ORION MALL'` collides with `'PVR Orion Mall'`.
+- Tested with plain SQL on the scratch database: `duplicate key value violates unique constraint "uq_theatres_name_city"`.
+- Two layers again (12.8): the Java check gives a friendly 409; the index is the guarantee, even for SQL typed in DBeaver.
+- **One index, two jobs:** `uq_screens_theatre_name` starts with `theatre_id`, so by the **leftmost-prefix rule** (12.2) it also serves the foreign key lookups ("screens of theatre 3", and the FK check when a theatre is deleted). No separate `theatre_id` index needed.
+
+**[Topic: expression indexes, unique constraints vs unique indexes]**
+
+### 14.3 The migration: moving existing data, not deleting it
+
+[V3__theatres_and_screens.sql](../src/main/resources/db/migration/V3__theatres_and_screens.sql): your database had 4 shows with typed-in names. A real migration **keeps data**.
+
+| Step | SQL | Why this way |
+|---|---|---|
+| 1. Create `theatres`, `screens` + unique indexes | `CREATE TABLE ...` | |
+| 2. One theatre per distinct name | `INSERT INTO theatres SELECT DISTINCT ON (lower(trim(theatre))) trim(theatre), 'Unknown' FROM shows ORDER BY lower(trim(theatre)), id` | case and spaces ignored; the oldest show's spelling wins; city unknown because the old data never had one |
+| 3. One screen each | `INSERT INTO screens SELECT id, 'Screen 1' FROM theatres` | |
+| 4. Add `screen_id` as **nullable** | `ALTER TABLE shows ADD COLUMN screen_id ... REFERENCES screens (id)` | you can't add a `NOT NULL` column to a table that has rows: the old rows have no value |
+| 5. Fill it by matching names | `UPDATE shows SET screen_id = ... FROM screens JOIN theatres ... WHERE lower(theatres.name) = lower(trim(shows.theatre))` | `UPDATE ... FROM` = an update that joins other tables (Postgres syntax) |
+| 6. Make it required | `ALTER COLUMN screen_id SET NOT NULL` | fails if any show didn't match: a built-in safety check |
+| 7. Drop the old column | `DROP COLUMN theatre` | its index `idx_shows_theatre_start_time` goes with it |
+| 8. New index for the clash check | `CREATE INDEX idx_shows_screen_id_start_time ON shows (screen_id, start_time)` | |
+
+- **`DISTINCT ON (x) ... ORDER BY x, id`** (Postgres only): keep **one row per group**, the first one in the `ORDER BY`. Here: one row per lowercase name, the one with the lowest show id.
+- **A bug that only messy test data found:** my first version used `min(trim(theatre))`. On a scratch copy with both `"PVR Orion Mall"` and `"pvr orion mall "`, it picked the **lowercase** one: Postgres's `en_US` sort order puts lowercase **before** uppercase. Always test migrations on data that looks like the worst real data, not the cleanest.
+
+**Tested on data shaped like yours** (scratch: 5 old-style shows including the lowercase duplicate): 3 theatres, both PVR spellings → the same screen, every show got a `screen_id`.
+
+**On your app (28 Dec 2026):** shows 1 (PVR → screen 3), 2 (INOX → screen 2), 5 and 6 (Cinepolis → screen 1). Same ids, times and prices.
+
+### 14.4 The migration is all or nothing (transactional DDL)
+
+- Postgres can run `CREATE` / `ALTER` / `DROP` **inside a transaction** (**transactional DDL**), and Flyway wraps each migration in one.
+- **Tested:** I added `SELECT 1/0;` at the very end of V3 and started the app:
+  - log: `Migration of schema "public" to version "3 - theatres and screens" failed! Changes successfully rolled back.`
+  - no `theatres` table, the old `theatre` column untouched, no V3 row in `flyway_schema_history`;
+  - then the correct V3 ran cleanly on the same database, with no manual cleanup.
+- **MySQL can't do this:** each DDL statement commits on its own. A failure halfway leaves a half-migrated database (and Flyway marks it failed); you repair it by hand.
+
+**[Topic: transactional DDL, Postgres vs MySQL]**
+
+### 14.5 Backup before a data migration
+
+```bash
+mkdir -p ~/Desktop/bms-backups && docker exec bms-postgres pg_dump -U bms -d bms > ~/Desktop/bms-backups/before_v3.sql
+```
+- **`pg_dump`** writes the whole database (tables, indexes, data) as SQL that can be replayed. Checked: the file had `COPY public.shows` with the 4 old rows.
+- It lives **outside the repo**: data never goes into git.
+- **Restore** (if ever needed): drop and recreate the database, then `docker exec -i bms-postgres psql -U bms -d bms < ~/Desktop/bms-backups/before_v3.sql`.
+- Real teams take an automatic snapshot before every deploy that changes data, and practise restoring it: a backup nobody has restored is only a hope.
+
+**[Topic: pg_dump / pg_restore, backups, point-in-time recovery]**
+
+### 14.6 The code, file by file
+
+**Entities:** [Theatre](../src/main/java/com/lakshya/bms/entity/Theatre.java) (`id`, `name`, `city`, setters for both) and [Screen](../src/main/java/com/lakshya/bms/entity/Screen.java) (`@ManyToOne(fetch = LAZY, optional = false) Theatre theatre`, `name`). Same rules as `Movie`: `protected` empty constructor, no `setId`.
+
+**[Show](../src/main/java/com/lakshya/bms/entity/Show.java):** `String theatre` → `@ManyToOne(fetch = LAZY, optional = false) @JoinColumn(name = "screen_id") Screen screen`.
+
+**Repositories:**
+
+| Method | SQL |
+|---|---|
+| `TheatreRepository.findByCityIgnoreCaseOrderByName(city)` | `WHERE upper(city) = upper(?) ORDER BY name` |
+| `TheatreRepository.findByNameIgnoreCaseAndCityIgnoreCase(name, city)` | the duplicate check |
+| `ScreenRepository.findByTheatreIdOrderById(id)` | screens of a theatre |
+| `ScreenRepository.existsByTheatreIdAndNameIgnoreCase(id, name)` | duplicate screen check |
+| `ScreenRepository.findWithTheatreById(id)` + `@EntityGraph("theatre")` | a screen with its theatre, one query |
+| `ShowRepository.findByScreenId(id)` | the clash check, per screen now |
+| `ShowRepository` graphs: `{"movie", "screen", "screen.theatre"}` | **nested** entity graph: follow screen, then its theatre |
+
+Listing a movie's shows is still **one** query, now with 3 joins:
+```sql
+select ... from shows s1_0 join movies m1_0 on ... join screens s2_0 on ... join theatres t1_0 on ... where s1_0.movie_id=? order by s1_0.start_time
+```
+
+**DTOs:**
+- `TheatreRequest(name ≤ 100, city ≤ 50)`, `ScreenRequest(name ≤ 50)`: sizes match the columns (11.4 step 4).
+- `ShowRequest`: `theatre` → `@NotNull Long screenId`.
+- `ShowResponse` now has `theatreId, theatreName, screenId, screenName`.
+- `ScreenResponse(id, theatreId, name)`: uses `screen.getTheatre().getId()`, safe on a lazy proxy (12.4).
+
+**[TheatreService](../src/main/java/com/lakshya/bms/service/TheatreService.java)**
+- **`strip()`** on name and city: `"  pvr orion mall "` → `"pvr orion mall"`. Spaces *inside* still count (`"PVR  Orion"`); fine for now.
+- **`checkNameFree(name, city, ownId)`** as an `Optional` chain:
+  ```java
+  theatreRepository.findByNameIgnoreCaseAndCityIgnoreCase(name, city)
+          .filter(existing -> !existing.getId().equals(ownId))   // renaming a theatre to its own name is fine
+          .ifPresent(existing -> { throw new ConflictException(...); });
+  ```
+- `update` uses dirty checking, no `save()` (13.6).
+- **First Java streams:**
+  ```java
+  return theatres.stream().map(TheatreResponse::from).toList();
+  ```
+  - A **stream** is a pipeline: items flow one at a time through steps (`map` = convert, `filter` = keep some, `sorted`, …), then get collected (`toList()`).
+  - `TheatreResponse::from` is a **method reference**, short for `t -> TheatreResponse.from(t)`.
+  - Same result as a `for` loop with `result.add(...)`. *Tradeoff:* shorter and clearer for simple conversions; a plain loop is clearer when there's try/catch or an index (like `createBatch`).
+
+**[TheatreController](../src/main/java/com/lakshya/bms/controller/TheatreController.java)**
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `POST /theatres` | `201` + `Location: /theatres/{id}` | `400`, `409` duplicate |
+| `GET /theatres?city=` | `200` (city optional, `@RequestParam(required = false)`) | |
+| `GET /theatres/{id}` | `200` | `404` |
+| `PUT /theatres/{id}` | `200` | `400`, `404`, `409` |
+| `POST /theatres/{id}/screens` | `201` + `Location: /screens/{id}` | `400`, `404`, `409` duplicate screen |
+| `GET /theatres/{id}/screens` | `200` | `404` |
+| `GET /screens/{id}` | `200` | `404` |
+
+`GET /screens/{id}` exists so the `Location` header points to a real URL.
+
+**[ShowClashChecker](../src/main/java/com/lakshya/bms/service/ShowClashChecker.java):** `checkNewShow(Screen screen, ...)` and `findByScreenId`. Messages now say `"Screen 1, PVR Orion Mall already has show 1 ..."`. The rule itself is unchanged; only what it groups by changed.
+
+**[ShowService](../src/main/java/com/lakshya/bms/service/ShowService.java):** `createShow` loads the screen (`findWithTheatreById`, 404 if missing), checks clashes on that screen, saves `new Show(movie, screen, ...)`.
+
+**Two new exceptions:** `TheatreNotFoundException`, `ScreenNotFoundException` extend `NotFoundException`, so the existing handler already makes them 404s (the plan from 9.1 paying off: no handler change).
+
+**404 or 422 for a bad `screenId` in the body?** The URL is fine; only a value inside the body points nowhere. Some APIs return **422 Unprocessable Content** for that. We return 404 to stay consistent ("this thing doesn't exist"). Either is defensible; be consistent.
+
+### 14.7 Verified results (28 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Startup | `Migrating schema "public" to version "3 - theatres and screens"` |
+| `GET /movies/1/shows` | all 4 old shows, now with `theatreName` + `screenName`; ids, times, prices unchanged |
+| `GET /theatres` | Cinepolis, INOX Garuda, PVR Orion Mall, city `Unknown` |
+| `PUT /theatres/3` city Bengaluru | `200` (sent twice: same result) |
+| `POST /theatres` `"  pvr orion mall "`, `"bengaluru"` | `409 "Theatre PVR Orion Mall already exists in Bengaluru (id 3)"` (sent 3 times: same 409) |
+| `POST /theatres/3/screens` Audi 2 | `201`, `Location: /screens/4` |
+| Same again | `409 "Theatre 3 already has a screen named Audi 2"` |
+| Show on Audi 2 (screen 4) at 21:30, same time as Screen 1 | **`201`**: the multiplex fix (id 7) |
+| Show on Screen 1 (screen 3) at 22:00 | `409 "Screen 1, PVR Orion Mall already has show 1 ..."` |
+| `\d shows` | `theatre` gone, `screen_id not null`, FK `shows_screen_id_fkey`, `idx_shows_screen_id_start_time` |
+| Cities fixed with `PUT`, then `GET /theatres?city=bengaluru` | all 3 theatres |
+
+Scratch copy also: screen 99 → `404`, missing `screenId` → `400`, theatre 99 → `404`, movie length change → `409` naming the screen and theatre, batch across two screens → `201`.
+
+**Things noticed while testing:**
+- **Repeated requests (idempotency).** The same `PUT` twice gave the same result: `PUT` is **idempotent**, so clients can retry it safely after a timeout. Hibernate's dirty check even skipped the second `UPDATE` (nothing changed). `POST` is **not** idempotent: without the unique rules, a retried "add screen" would have made a second "Audi 2". Unique constraints make retries harmless. **[Topic: idempotency, idempotency keys]**
+- **Odd `__BeanDefinitions` / `__AotRepository` files** in `target/spring-aot/`: Spring Boot's **AOT** (ahead-of-time) processing works out the app's beans at build time and writes them as Java, for faster startup and GraalVM native images. Spring Data 4 also generates repository code this way. It's build output in `target/` (ignored by git); `./mvnw clean` removes it. **[Topic: Spring AOT, GraalVM native images]**
+- **Ids keep their gaps:** the Audi 2 show got id 7 (3 and 4 were used by the rolled-back batch in 13.7).
+
+### 14.8 Quiz answers (Stage 4A): 1 half right, 1 right in spirit, 2 new lessons
+
+**Q1. V3 fails at `SET NOT NULL`. What state is the database in?** → you said "idk".
+- **Exactly as before V3**: no `theatres`/`screens` tables, the old `theatre` column and all shows untouched, no V3 row in the Flyway history. Tested (14.4) with a failure at the very end.
+- Why: Postgres **transactional DDL** + Flyway runs each migration in one transaction → `ROLLBACK` undoes the `CREATE TABLE`s, `INSERT`s, `ALTER`s, all of it.
+- The app refuses to start (Flyway fails), so it never runs against a half-changed schema. Fix the SQL, restart, done.
+- On MySQL: whatever ran before the error stays. Half-migrated, fixed by hand.
+
+**Q2. Does the `(lower(name), lower(city))` index speed up `GET /theatres?city=Bengaluru`?** → you said "yup". ❌ **No, for two reasons.** Checked with `EXPLAIN` on your database (with `SET enable_seqscan = off` for that session, which pushes Postgres to use an index whenever it possibly can):
+
+| Query | Plan |
+|---|---|
+| `WHERE upper(city) = upper('bengaluru')`: what `findByCityIgnoreCase` actually runs | **Seq Scan**, even when told to avoid one |
+| `WHERE lower(city) = 'bengaluru'` | Index Scan, but cost 13.73: it walks the **whole** index |
+| `WHERE lower(name) = ... AND lower(city) = ...` (the duplicate check) | Index Scan, cost 8.16: a direct lookup ✅ |
+
+1. **The expression must match exactly.** The index stores `lower(city)`; Spring Data's `IgnoreCase` generates `upper(city)`. To Postgres those are different expressions, so the index is useless for that query.
+2. **Leftmost prefix (12.2).** The index is sorted by `lower(name)` first, then `lower(city)`. Searching by city alone is like searching a phone book (sorted by surname) for everyone named "Rahul": Postgres 17 can only walk the whole index, not jump into it. (Postgres 18 adds "skip scan", which helps a little when the first column has few distinct values.)
+- **Fix if city search gets slow:** `CREATE INDEX idx_theatres_city ON theatres (lower(city))` and a `@Query` that uses `lower(...)`, or store city in one normal form. With 3 theatres it doesn't matter; with 50,000 it would.
+- **Lesson:** an index helps only queries whose `WHERE` matches its **leading columns** and its **exact expressions**. Always check with `EXPLAIN`.
+
+**Q3. Why does `ScreenResponse` work without `@EntityGraph`, but `ShowResponse` needs one?** → "ScreenResponse has no foreign key, Show has FKs". **Half right:** the conclusion is right, the reason isn't.
+- `Screen` **does** have a foreign key (`theatre_id`) and a lazy `Theatre`, just like Show.
+- The difference is **what each response reads**:
+  - `ScreenResponse` reads only `screen.getTheatre().getId()`. The lazy proxy already holds the id (it came from the `theatre_id` column), so no query is needed (12.4, 3B Q4).
+  - `ShowResponse` reads `theatre.getName()`, `screen.getName()` and `movie.getDurationMinutes()`: real column values → real rows → they must be loaded. Without `@EntityGraph`: `LazyInitializationException`.
+- If `ScreenResponse` added `theatreName`, it would need `findWithTheatreById` too.
+
+**Q4. This V3 on 50 million live rows at BookMyShow?** → "updating that much data takes too long, the service is down longer". ✅ Right idea. What exactly goes wrong:
+- **One giant `UPDATE` of 50M rows** in one transaction: locks every row it touches (bookings for those shows wait), writes 50M new row versions (Postgres never updates in place, so the table roughly **doubles** until vacuum cleans up), floods the WAL and replicas fall behind.
+- **`SET NOT NULL`** scans the whole table while holding an **`ACCESS EXCLUSIVE`** lock: **no reads or writes** on `shows` until it finishes. That's the outage.
+- **`DROP COLUMN theatre`** is quick (only marks the column dropped) but needs the same exclusive lock, and the **old app version**, still running during a rolling deploy, still reads `theatre` → errors.
+- **`CREATE INDEX`** (without `CONCURRENTLY`) blocks writes while it builds.
+
+**How it's done safely (expand and contract over several releases):**
+1. Release 1: create the new tables; add `screen_id` **nullable** (instant); `CREATE INDEX CONCURRENTLY`.
+2. The app writes **both** `theatre` and `screen_id` for new shows.
+3. **Backfill in batches** (e.g. 10,000 rows per transaction, with pauses), so no long locks.
+4. `ADD CONSTRAINT ... CHECK (screen_id IS NOT NULL) NOT VALID`, then `VALIDATE CONSTRAINT` (checks old rows without blocking writes); then `SET NOT NULL` can skip its scan.
+5. Release 2: read only `screen_id`.
+6. Release 3, weeks later: drop `theatre`.
+
+**[Topic: zero-downtime migrations, Postgres lock levels, MVCC and VACUUM, CREATE INDEX CONCURRENTLY]**
+
+**New topics (Stage 4A):**
+- [ ] Expression indexes; why the expression must match the query
+- [ ] `DISTINCT ON`, `UPDATE ... FROM`
+- [ ] Transactional DDL (Postgres vs MySQL)
+- [ ] `pg_dump` / restore, backups
+- [ ] Java streams, method references, `Optional.filter` / `ifPresent`
+- [ ] 404 vs 422 for references inside a request body
+- [ ] Idempotency: `PUT` vs `POST`, idempotency keys
+- [ ] Spring AOT
+- [ ] Zero-downtime migrations, Postgres lock levels, MVCC / VACUUM
+
+---
+
+## 15. Next
+
+1. ~~Stage 3: PostgreSQL, JPA, Flyway, `@Transactional`~~ ✅ (`998a7d7`, `da988ee`, `bf3b066`)
+2. ~~Stage 4A: theatres and screens~~ ✅ (`8977c0c`)
+3. **Stage 4B: seats**: the seat layout of each screen (rows A, B, C…, numbers), seat types (recliner / prime / classic) and a price per type for each show.
+4. Then 4C (time zones per theatre) and 4D (bookings).
+5. Later: Stage 5 fixes the clash-check race (13.8 Q4) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers).
