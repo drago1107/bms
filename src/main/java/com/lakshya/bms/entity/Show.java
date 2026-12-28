@@ -25,15 +25,18 @@ public class Show {
     @JoinColumn(name = "movie_id")   // the foreign key column in the shows table
     private Movie movie;
 
-    private String theatre;
+    // many shows -> one screen (the screen knows its theatre)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "screen_id")
+    private Screen screen;
     private LocalDateTime startTime;
     private BigDecimal price;
 
     protected Show() {}   // for JPA
 
-    public Show(Movie movie, String theatre, LocalDateTime startTime, BigDecimal price) {
+    public Show(Movie movie, Screen screen, LocalDateTime startTime, BigDecimal price) {
         this.movie = movie;
-        this.theatre = theatre;
+        this.screen = screen;
         this.startTime = startTime;
         this.price = toMoney(price);
     }
@@ -48,8 +51,7 @@ public class Show {
 
     public Movie getMovie() { return movie; }
 
-    public String getTheatre() { return theatre; }
-    public void setTheatre(String theatre) { this.theatre = theatre; }
+    public Screen getScreen() { return screen; }
 
     public LocalDateTime getStartTime() { return startTime; }
     public void setStartTime(LocalDateTime startTime) { this.startTime = startTime; }

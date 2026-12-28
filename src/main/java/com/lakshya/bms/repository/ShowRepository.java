@@ -11,18 +11,18 @@ import com.lakshya.bms.entity.Show;
 // Spring Data reads each method NAME and writes the SQL for it
 public interface ShowRepository extends JpaRepository<Show, Long> {
 
-    // @EntityGraph("movie") = load each show's movie in the SAME query (a JOIN), not one query per show
-    // findByMovieIdOrderByStartTime -> WHERE movie_id = ? ORDER BY start_time
-    @EntityGraph(attributePaths = "movie")
+    // @EntityGraph: load the movie, the screen AND the screen's theatre in the SAME query (3 JOINs)
+    // "screen.theatre" = follow screen, then its theatre
+    @EntityGraph(attributePaths = {"movie", "screen", "screen.theatre"})
     List<Show> findByMovieIdOrderByStartTime(Long movieId);
 
-    // WHERE theatre = ?   (the clash check needs every show's movie length)
-    @EntityGraph(attributePaths = "movie")
-    List<Show> findByTheatre(String theatre);
+    // WHERE screen_id = ?   (the clash check: shows on one screen)
+    @EntityGraph(attributePaths = {"movie", "screen", "screen.theatre"})
+    List<Show> findByScreenId(Long screenId);
 
-    // one show plus its movie, in one query
-    @EntityGraph(attributePaths = "movie")
-    Optional<Show> findWithMovieById(Long id);
+    // one show with everything ShowResponse needs, in one query
+    @EntityGraph(attributePaths = {"movie", "screen", "screen.theatre"})
+    Optional<Show> findWithDetailsById(Long id);
 
     // SELECT count(*) ... WHERE movie_id = ?   (no need to load the rows just to count them)
     long countByMovieId(Long movieId);

@@ -10,23 +10,28 @@ import org.springframework.transaction.annotation.Transactional;
 import com.lakshya.bms.dto.ShowRequest;
 import com.lakshya.bms.dto.ShowResponse;
 import com.lakshya.bms.entity.Movie;
+import com.lakshya.bms.entity.Screen;
 import com.lakshya.bms.entity.Show;
 import com.lakshya.bms.exception.ConflictException;
 import com.lakshya.bms.exception.MovieNotFoundException;
+import com.lakshya.bms.exception.ScreenNotFoundException;
 import com.lakshya.bms.exception.ShowNotFoundException;
 import com.lakshya.bms.repository.MovieRepository;
+import com.lakshya.bms.repository.ScreenRepository;
 import com.lakshya.bms.repository.ShowRepository;
 
 @Service
 public class ShowService {
     private final ShowRepository showRepository;
     private final MovieRepository movieRepository;
+    private final ScreenRepository screenRepository;
     private final ShowClashChecker clashChecker;
 
     public ShowService(ShowRepository showRepository, MovieRepository movieRepository,
-                       ShowClashChecker clashChecker) {
+                       ScreenRepository screenRepository, ShowClashChecker clashChecker) {
         this.showRepository = showRepository;
         this.movieRepository = movieRepository;
+        this.screenRepository = screenRepository;
         this.clashChecker = clashChecker;
     }
 
@@ -64,7 +69,7 @@ public class ShowService {
     }
 
     public ShowResponse findById(Long id) {
-        Show show = showRepository.findWithMovieById(id)
+        Show show = showRepository.findWithDetailsById(id)
                 .orElseThrow(() -> new ShowNotFoundException(id));
         return ShowResponse.from(show);
     }
@@ -77,12 +82,14 @@ public class ShowService {
         showRepository.deleteById(id);
     }
 
-    // one show: clash check, then insert. Used by create and createBatch
+    // one show: find its screen, clash check, then insert. Used by create and createBatch
     private Show createShow(Movie movie, ShowRequest request) {
+        Screen screen = screenRepository.findWithTheatreById(request.screenId())   // rule: a show needs a real screen
+                .orElseThrow(() -> new ScreenNotFoundException(request.screenId()));
         LocalDateTime start = request.startTime();
         LocalDateTime end = start.plusMinutes(movie.getDurationMinutes());
-        clashChecker.checkNewShow(request.theatre(), start, end);   // rule: no two shows at once in one theatre
-        return showRepository.save(new Show(movie, request.theatre(), start, request.price()));
+        clashChecker.checkNewShow(screen, start, end);   // rule: no two shows at once on one screen
+        return showRepository.save(new Show(movie, screen, start, request.price()));
     }
 
     private Movie findMovieOrThrow(Long movieId) {

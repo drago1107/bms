@@ -6,14 +6,11 @@ import java.time.LocalDateTime;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Future;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 
 public record ShowRequest(
-        @NotBlank(message = "theatre is required")
-        @Size(max = 100, message = "theatre must be at most 100 characters")
-        String theatre,
+        @NotNull(message = "screenId is required")
+        Long screenId,
 
         @NotNull(message = "startTime is required")
         @Future(message = "startTime must be in the future")
