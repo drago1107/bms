@@ -23,6 +23,7 @@ import com.lakshya.bms.exception.ConflictException;
 import com.lakshya.bms.exception.MovieNotFoundException;
 import com.lakshya.bms.exception.ScreenNotFoundException;
 import com.lakshya.bms.exception.ShowNotFoundException;
+import com.lakshya.bms.repository.BookingRepository;
 import com.lakshya.bms.repository.MovieRepository;
 import com.lakshya.bms.repository.ScreenRepository;
 import com.lakshya.bms.repository.ShowRepository;
@@ -37,16 +38,18 @@ public class ShowService {
     private final MovieRepository movieRepository;
     private final ScreenRepository screenRepository;
     private final SeatRepository seatRepository;
+    private final BookingRepository bookingRepository;
     private final ShowClashChecker clashChecker;
     private final Clock clock;
 
     public ShowService(ShowRepository showRepository, MovieRepository movieRepository,
                        ScreenRepository screenRepository, SeatRepository seatRepository,
-                       ShowClashChecker clashChecker, Clock clock) {
+                       BookingRepository bookingRepository, ShowClashChecker clashChecker, Clock clock) {
         this.showRepository = showRepository;
         this.movieRepository = movieRepository;
         this.screenRepository = screenRepository;
         this.seatRepository = seatRepository;
+        this.bookingRepository = bookingRepository;
         this.clashChecker = clashChecker;
         this.clock = clock;
     }
@@ -107,6 +110,10 @@ public class ShowService {
         if (!showRepository.existsById(id)) {
             throw new ShowNotFoundException(id);
         }
+        long bookings = bookingRepository.countByShowId(id);   // rule: people have tickets for it
+        if (bookings > 0) {
+            throw new ConflictException("Show " + id + " has " + bookings + " booking(s); it cannot be deleted");
+        }
         showRepository.deleteById(id);
     }
 
@@ -141,7 +148,7 @@ public class ShowService {
                     + " (" + zone + ")");
         }
     }
-    
+
     // the prices must cover exactly the seat types this screen has: none missing, none extra
     private void checkPricesMatchSeats(Screen screen, Set<SeatType> priced) {
         String where = screen.getName() + ", " + screen.getTheatre().getName();

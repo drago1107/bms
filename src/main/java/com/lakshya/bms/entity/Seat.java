@@ -12,6 +12,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
 
+import java.util.Comparator;
+
 @Entity
 @Table(name = "seats")
 public class Seat {
@@ -32,6 +34,12 @@ public class Seat {
     @Enumerated(EnumType.STRING)   // store "RECLINER", not 2: adding a type later can't shift old data
     private SeatType seatType;
 
+    // display order: A, B, ... Z, then AA (shorter labels first), then seat number. Same as SeatRepository.findLayout
+    public static final Comparator<Seat> DISPLAY_ORDER = Comparator
+            .comparingInt((Seat seat) -> seat.getRowLabel().length())
+            .thenComparing(Seat::getRowLabel)
+            .thenComparingInt(Seat::getSeatNumber);
+
     protected Seat() {}   // for JPA
 
     public Seat(Screen screen, String rowLabel, int seatNumber, SeatType seatType) {
@@ -46,4 +54,6 @@ public class Seat {
     public String getRowLabel() { return rowLabel; }
     public int getSeatNumber() { return seatNumber; }
     public SeatType getSeatType() { return seatType; }
+    // "A-7"
+    public String getLabel() { return rowLabel + "-" + seatNumber; }
 }
