@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 4B: seat layouts (28 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 4C: prices per seat type (30 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 **Contents:**
@@ -19,7 +19,8 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 13 | Stage 3C | `@Transactional`, rollback, proxies, dirty checking, isolation |
 | 14 | Stage 4A | theatres + screens, data migration, transactional DDL, streams |
 | 15 | Stage 4B | seat layouts, enum `STRING`, SEQUENCE ids + JDBC batching, JPQL, `groupingBy` |
-| 16 | Next | |
+| 16 | Stage 4C | prices per seat type, `@ElementCollection` map, collection snapshots, migration safety check |
+| 17 | Next | |
 
 ---
 
@@ -31,7 +32,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
-| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C), time zones (4D), Bookings (4E); streams | in progress |
+| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C) ✅, time zones (4D), Bookings (4E); streams | in progress |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
@@ -1869,11 +1870,189 @@ Scratch copy also: screen 99 → `404` (POST and GET), empty `rows` → `400`, p
 
 ---
 
-## 16. Next
+## 16. Stage 4C: Prices per seat type (done 30 Dec 2026, commit `c214954`)
+
+**Goal:** a recliner costs more than a classic seat, and the same seat can cost different amounts at different shows (a 10 am show is cheaper than Saturday night). So the price belongs to **show + seat type**, not to the show alone (the old single `shows.price`) or to the seat.
+
+### 16.1 The design
+
+**New table [`show_prices`](../src/main/resources/db/migration/V5__show_prices.sql):**
+```sql
+CREATE TABLE show_prices (
+    show_id   BIGINT       NOT NULL REFERENCES shows (id) ON DELETE CASCADE,
+    seat_type VARCHAR(20)  NOT NULL CHECK (seat_type IN ('CLASSIC', 'PRIME', 'RECLINER')),
+    price     NUMERIC(7,2) NOT NULL CHECK (price > 0),
+    PRIMARY KEY (show_id, seat_type)
+);
+```
+| Decision | Why | Tradeoff / alternative |
+|---|---|---|
+| Primary key `(show_id, seat_type)` | one price per type per show; `show_id` first, so it's also the FK index (leftmost prefix, 12.2) | — |
+| **`ON DELETE CASCADE`** | a price means nothing without its show; it's part of the show | In 10.2 we **blocked** deleting a movie with shows, because shows matter on their own (bookings later). Cascade only for things that are truly parts of the parent |
+| `@ElementCollection` Map in Java, not a new entity | prices have no id or life of their own | nothing else can point to one price row; less control over SQL |
+| Prices must match the screen's seat types **exactly** | no unpriced seats, no prices for seats that don't exist | — |
+| `PUT /shows/{id}/prices` to change them | admins adjust prices; `PUT` = the full new set | later, bookings must **copy** the price they paid, so a price change can't rewrite old bookings |
+
+### 16.2 `@ElementCollection`: a collection of values, not entities
+
+[Show.java](../src/main/java/com/lakshya/bms/entity/Show.java):
+```java
+@ElementCollection
+@CollectionTable(name = "show_prices", joinColumns = @JoinColumn(name = "show_id"))
+@MapKeyEnumerated(EnumType.STRING)   // map key stored as "RECLINER"
+@MapKeyColumn(name = "seat_type")
+@Column(name = "price")
+private Map<SeatType, BigDecimal> prices = new EnumMap<>(SeatType.class);
+```
+| Option | Good | Bad |
+|---|---|---|
+| **`@ElementCollection` Map** ✅ | `show.getPrices().get(RECLINER)` reads naturally; Hibernate saves and deletes the rows with the show; no extra class or repository | other tables can't reference one price; Hibernate decides the SQL |
+| `ShowPrice` entity (`@OneToMany`) | can be referenced, full control | an extra entity, repository and composite key for what is just a value |
+
+**Rule of thumb:** no identity of its own + always loaded and saved with its parent → `@ElementCollection`. Other things need to point to it → entity.
+
+- **LAZY by default**, like `@ManyToOne(LAZY)`: loaded only when read.
+- **`getPrices()` returns `Collections.unmodifiableMap(...)`**: callers can read but can't `put` directly and skip `toMoney`. Every change goes through `replacePrices`.
+- **`ShowResponse` copies it into an `EnumMap`**: a map Hibernate loads has no fixed order; the response is always CLASSIC, PRIME, RECLINER.
+
+**[Topic: @ElementCollection vs @OneToMany, value types vs entities]**
+
+### 16.3 How Hibernate writes collection changes (measured)
+
+Changing only the CLASSIC price of show 7, SQL from the scratch log:
+
+| Code in `replacePrices` | SQL sent |
+|---|---|
+| `prices = new EnumMap<>(...)`: assign a **new** map | `delete from show_prices where show_id=?` + **3** `insert`s |
+| `prices.clear()` + `put(...)`: change the **same** map ✅ | **1** `update show_prices set price=? where show_id=? and seat_type=?` |
+| Same prices sent again | **no SQL** (dirty checking found nothing changed) |
+
+- Hibernate keeps a **snapshot** of the collection it loaded. Same map object → it compares and writes only the difference. A new map object → it can't compare, so it deletes all rows and re-inserts.
+- **Lesson:** never replace a managed collection; change it in place.
+- Creating a show: `insert into shows` (IDENTITY, sent at once), then 3 `insert into show_prices` at flush.
+- Deleting a show through the app: Hibernate first runs `delete from show_prices where show_id=?`, then `delete from shows`. (The database cascade is the safety net for plain SQL.)
+
+**[Topic: Hibernate collection snapshots, PersistentMap, dirty checking of collections]**
+
+### 16.4 The rule: prices must match the screen's seats
+
+```java
+Set<SeatType> onScreen = seatRepository.findSeatTypesByScreenId(screen.getId());
+// JPQL: select distinct s.seatType from Seat s where s.screen.id = :screenId
+```
+| Case | Status | Message |
+|---|---|---|
+| Screen has no seats yet | **409** | `Screen 2, Cinepolis has no seat layout yet; add seats before scheduling shows` |
+| A type the screen has is missing | **400** | `prices missing for [RECLINER]: Audi 2, PVR Orion Mall has those seats` |
+| A type the screen doesn't have | **400** | `Screen 1, Cinepolis has no [PRIME] seats; remove those prices` |
+
+- **409 or 400? Ask "could the exact same request succeed later?"** No layout: yes, once seats are added → the server's state is the problem → **409**. Missing price: no, the client must change its request → **400**. Same idea as 10.2.
+- **Set difference with `EnumSet`:** `EnumSet.copyOf(onScreen)` then `removeAll(priced)` = "on the screen but not priced". `EnumSet` is the set version of `EnumMap`: fast, prints in enum order.
+- The JPQL selects a **field** (`s.seatType`), so it returns enum values directly, not `Seat` objects.
+- Prices are checked **before** clashes: cheaper (one small query) and about the request itself.
+- Batch create now also catches `BadRequestException`, so a 400 says `shows[1]: ...`.
+
+### 16.5 Validating every value in a map
+
+[ShowRequest](../src/main/java/com/lakshya/bms/dto/ShowRequest.java) and [ShowPricesRequest](../src/main/java/com/lakshya/bms/dto/ShowPricesRequest.java):
+```java
+@NotEmpty(message = "prices are required")
+Map<SeatType,
+    @NotNull(message = "price is required")
+    @DecimalMin(value = "0.0", inclusive = false, message = "price must be greater than 0")
+    @Digits(integer = 5, fraction = 2, message = "price must have at most 5 digits and 2 decimals")
+    BigDecimal> prices
+```
+- Annotations **inside** the type (`Map<SeatType, @NotNull ... BigDecimal>`) apply to **each value**, like `List<@Valid SeatRowRequest>` in 4B.
+- Error keys name the map key: `prices[CLASSIC]`, `prices[PRIME]` (verified below).
+- The price rules now appear twice. A custom `@Price` annotation (a **composed constraint**) could hold them once; worth it at the third copy.
+- **A breaking API change:** an old client sending `"price": 300` gets `400 "prices are required"` (the unknown field is ignored, and `prices` is missing). Fine with one client; a real company with apps in users' phones would accept both for a while, or add `/v2/`. **[Topic: API versioning, backward-compatible changes]**
+
+### 16.6 Loading prices: entity graphs with a collection
+
+[ShowRepository](../src/main/java/com/lakshya/bms/repository/ShowRepository.java): `"prices"` added to the graphs of `findByMovieIdOrderByStartTime` and `findWithDetailsById`, **not** `findByScreenId` (the clash check never reads prices). Fetch only what each query needs.
+
+- Listing your 5 shows stayed **one query**, now with a join to `show_prices`.
+- **A join returns one row per child, with the parent repeated** (see 16.9 Q3). 5 shows × 2–3 prices = 12 rows; Hibernate merges them back into 5 `Show` objects (verified: 5 shows, no duplicates).
+- **Two collections in one fetch = cartesian product:** 3 prices × 10 bookings = 30 rows for one show. Hibernate refuses some of these (`MultipleBagFetchException`).
+- **Later (Stage 8, pagination):** `LIMIT` with a collection fetch is a trap. Hibernate can't page joined rows correctly, so it loads everything and pages in memory (warning `HHH90003004`). Batch fetching (`@BatchSize` / `default_batch_fetch_size`) fixes that.
+
+**[Topic: fetch join + collections, cartesian product, pagination with collection fetch, batch fetching]**
+
+### 16.7 The migration: move the data, and refuse to lose any
+
+| Step | SQL | Why |
+|---|---|---|
+| 1. Create `show_prices` | `CREATE TABLE ...` | |
+| 2. Copy each old price to every seat type the show's screen has | `INSERT INTO show_prices SELECT DISTINCT sh.id, se.seat_type, sh.price FROM shows sh JOIN seats se ON se.screen_id = sh.screen_id` | the join gives one row per **seat**; `DISTINCT` keeps one per show + type. Admins adjust later with `PUT` |
+| 3. **Safety check** | `DO $$ ... RAISE EXCEPTION 'V5 stopped: shows % are on screens with no seat layout ...' ... $$` | a show whose screen has no seats got no rows; dropping `price` would lose it forever |
+| 4. Drop the old column | `ALTER TABLE shows DROP COLUMN price` | |
+
+- **`DO $$ ... $$`** runs a small piece of code (PL/pgSQL) inside the migration. `RAISE EXCEPTION` fails it. `string_agg(id::text, ', ' ORDER BY id)` joins the ids into one text.
+- **Tested on a copy of your real data** (dumped from your local database into the scratch container):
+  - your shows 1, 2, 5, 6 were on screens 1–3, which had no seats;
+  - log: `V5 stopped: shows 1, 2, 5, 6 are on screens with no seat layout ...` → `Changes successfully rolled back`;
+  - no `show_prices` table, `price` column intact, Flyway still at version 4; the app refused to start;
+  - after adding layouts (with the 4B app), V5 applied cleanly.
+- **Order matters:** if the new code is deployed first, V5 stops, the app won't start, and the API that adds seats isn't available. So: add layouts with the **old** app → back up → deploy the new code. Real deploys work the same way: prerequisites first, then the migration that depends on them.
+- Same idea as `SET NOT NULL` in V3 (14.3): **a migration should fail loudly rather than lose data quietly.**
+
+**[Topic: PL/pgSQL `DO` blocks, migration preconditions, deploy ordering]**
+
+### 16.8 Verified results (30 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Step 0: layouts for screens 1–3 (old app) | Cinepolis 26 (CLASSIC 20, RECLINER 6), INOX 20 (CLASSIC 12, PRIME 8), PVR Screen 1 24 (10/10/4) |
+| Backup | `~/Desktop/bms-backups/before_v5.sql`, 532 lines, all 5 shows with their old prices |
+| Pasted code vs tested code | same (only import order and one comment differed) |
+| V5 | applied; `shows` columns now `id, movie_id, start_time, screen_id` |
+| `show_prices` | 12 rows: show 1 = 350 ×3, show 2 = 299.50 CLASSIC + PRIME, shows 5 and 6 = 250 CLASSIC + RECLINER, show 7 = 400 ×3 |
+| New show on Audi 2, prices sent as RECLINER, CLASSIC, PRIME | `201`, id 8, `{"CLASSIC":250.00,"PRIME":350.50,"RECLINER":600.00}` |
+| Missing RECLINER | `400 "prices missing for [RECLINER]: Audi 2, PVR Orion Mall has those seats"` |
+| PRIME at Cinepolis | `400 "Screen 1, Cinepolis has no [PRIME] seats; remove those prices"` |
+| `PUT /shows/7/prices` CLASSIC 280 | `200`, CLASSIC 400 → 280, others unchanged; sent again: same result, no SQL |
+| `-5`, `350.123`, `null` | `400` with `prices[CLASSIC]`, `prices[PRIME]`, `prices[RECLINER]` |
+
+Scratch copy also: screen without a layout → `409`; empty `prices` or old `"price"` field → `400 "prices are required"`; lowercase `"classic"` key → generic `400` (15.6 Q3); clash check still `409`; batch with a bad 2nd show → `400 "shows[1]: ..."` and nothing saved; `PUT` on show 99 → `404`; plain-SQL `DELETE` of a show → its price rows gone (cascade).
+
+### 16.9 Quiz answers (Stage 4C): 1.5 of 4
+
+**Q1. `"prices"` missing from the graph of `findByMovieIdOrderByStartTime`: what does `GET /movies/1/shows` return?** → "N+1". ½.
+- `findByMovie` has no `@Transactional`, and `open-in-view=false`, so the session closes when the repository call returns. `ShowResponse.from` then reads the unloaded prices → `LazyInitializationException` → **500** (the same thing 3B saw for movies).
+- Your answer is what happens **inside** a transaction: it works, but with N+1 (1 shows query + 1 price query per show).
+- One-liner: **"LAZY + no session = LazyInitializationException; LAZY + session = N+1."**
+
+**Q2. Show 7 deleted with plain SQL: what happens to its prices? Without `ON DELETE CASCADE`?** → "deleted; without cascade, stale rows stay". ½.
+- With cascade: deleted ✅ (tested on scratch).
+- Without it, **the DELETE is refused**: `violates foreign key constraint "show_prices_show_id_fkey"`. The default (`NO ACTION`) never lets a row point to a show that's gone. Orphan rows can't exist while the FK is there; that's your own 3B rule ("nobody can directly do anything wrong to the db").
+- Through the app it works either way: Hibernate deletes the collection rows first.
+
+**Q3. Show 7 (3 prices) loaded with the graph: how many rows, how many `Show` objects?** → "one row for the show + one per seat". ½.
+- **3 rows, 1 `Show`.** A join gives one row **per price**, and each row repeats the show, movie, screen and theatre columns; there's no separate row for the show.
+- The count is seat **types** priced (3), not seats (28).
+- Hibernate sees id 7 three times and builds one `Show` with a 3-entry map. Two collections at once would multiply (16.6).
+
+**Q4. Why is "no seat layout" a 409 but "price missing" a 400?** → "idk". See 16.4: could the **same** request work later? Yes → the server's state is the problem → 409. No → the request is wrong → 400.
+
+**New topics (Stage 4C):**
+- [ ] `@ElementCollection` vs `@OneToMany`, value types vs entities
+- [ ] Hibernate collection snapshots: change in place, never replace
+- [ ] `ON DELETE CASCADE` vs `NO ACTION`: when cascade is right
+- [ ] Fetch join with a collection: row multiplication, cartesian product, pagination trap, batch fetching
+- [ ] Type-use validation on map values; composed constraints
+- [ ] PL/pgSQL `DO` blocks, migration preconditions, deploy ordering
+- [ ] API versioning, backward-compatible changes
+- [ ] 400 vs 409: "could the same request succeed later?"
+
+---
+
+## 17. Next
 
 1. ~~Stage 3: PostgreSQL, JPA, Flyway, `@Transactional`~~ ✅ (`998a7d7`, `da988ee`, `bf3b066`)
 2. ~~Stage 4A: theatres and screens~~ ✅ (`8977c0c`)
 3. ~~Stage 4B: seat layouts~~ ✅ (`96775d7`)
-4. **Stage 4C: prices per seat type for each show**: a `show_prices` table (show, seat type, price), moving each existing show's single `price` into it.
-5. Then 4D (time zones per theatre) and 4E (bookings).
-6. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
+4. ~~Stage 4C: prices per seat type~~ ✅ (`c214954`)
+5. **Stage 4D: time zones per theatre**: a show's time is "21:30 at that theatre"; store the theatre's zone so the exact moment is known (for "shows starting in the next 2 hours", reminders, and theatres in different countries).
+6. Then 4E (bookings).
+7. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers) and adds pagination (16.6); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
