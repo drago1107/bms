@@ -3,6 +3,9 @@ package com.lakshya.bms.service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.EnumSet;
+import java.util.Set;
+
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,19 +22,26 @@ import com.lakshya.bms.exception.ShowNotFoundException;
 import com.lakshya.bms.repository.MovieRepository;
 import com.lakshya.bms.repository.ScreenRepository;
 import com.lakshya.bms.repository.ShowRepository;
+import com.lakshya.bms.dto.ShowPricesRequest;
+import com.lakshya.bms.entity.SeatType;
+import com.lakshya.bms.exception.BadRequestException;
+import com.lakshya.bms.repository.SeatRepository;
 
 @Service
 public class ShowService {
     private final ShowRepository showRepository;
     private final MovieRepository movieRepository;
     private final ScreenRepository screenRepository;
+    private final SeatRepository seatRepository;
     private final ShowClashChecker clashChecker;
 
     public ShowService(ShowRepository showRepository, MovieRepository movieRepository,
-                       ScreenRepository screenRepository, ShowClashChecker clashChecker) {
+                       ScreenRepository screenRepository, SeatRepository seatRepository,
+                       ShowClashChecker clashChecker) {
         this.showRepository = showRepository;
         this.movieRepository = movieRepository;
         this.screenRepository = screenRepository;
+        this.seatRepository = seatRepository;
         this.clashChecker = clashChecker;
     }
 
@@ -52,6 +62,8 @@ public class ShowService {
             } catch (ConflictException e) {
                 // say WHICH show in the batch failed; the exception still escapes, so everything rolls back
                 throw new ConflictException("shows[" + i + "]: " + e.getMessage());
+            } catch (BadRequestException e) {
+                throw new BadRequestException("shows[" + i + "]: " + e.getMessage());
             }
         }
         return result;
@@ -74,6 +86,16 @@ public class ShowService {
         return ShowResponse.from(show);
     }
 
+    // replace a show's prices. No save(): the show is managed, so dirty checking writes the changes at commit
+    @Transactional
+    public ShowResponse updatePrices(Long id, ShowPricesRequest request) {
+        Show show = showRepository.findWithDetailsById(id)
+                .orElseThrow(() -> new ShowNotFoundException(id));
+        checkPricesMatchSeats(show.getScreen(), request.prices().keySet());
+        show.replacePrices(request.prices());
+        return ShowResponse.from(show);
+    }
+
     @Transactional
     public void delete(Long id) {
         if (!showRepository.existsById(id)) {
@@ -88,8 +110,29 @@ public class ShowService {
                 .orElseThrow(() -> new ScreenNotFoundException(request.screenId()));
         LocalDateTime start = request.startTime();
         LocalDateTime end = start.plusMinutes(movie.getDurationMinutes());
+        checkPricesMatchSeats(screen, request.prices().keySet());   // rule: one price per seat type on the screen
         clashChecker.checkNewShow(screen, start, end);   // rule: no two shows at once on one screen
-        return showRepository.save(new Show(movie, screen, start, request.price()));
+        return showRepository.save(new Show(movie, screen, start, request.prices()));
+    }
+
+    // the prices must cover exactly the seat types this screen has: none missing, none extra
+    private void checkPricesMatchSeats(Screen screen, Set<SeatType> priced) {
+        String where = screen.getName() + ", " + screen.getTheatre().getName();
+        Set<SeatType> onScreen = seatRepository.findSeatTypesByScreenId(screen.getId());
+        if (onScreen.isEmpty()) {
+            // the screen's state is the problem, not the request: once seats are added, the same request works -> 409
+            throw new ConflictException(where + " has no seat layout yet; add seats before scheduling shows");
+        }
+        Set<SeatType> missing = EnumSet.copyOf(onScreen);
+        missing.removeAll(priced);
+        if (!missing.isEmpty()) {
+            throw new BadRequestException("prices missing for " + missing + ": " + where + " has those seats");
+        }
+        Set<SeatType> extra = EnumSet.copyOf(priced);
+        extra.removeAll(onScreen);
+        if (!extra.isEmpty()) {
+            throw new BadRequestException(where + " has no " + extra + " seats; remove those prices");
+        }
     }
 
     private Movie findMovieOrThrow(Long movieId) {

@@ -1,0 +1,1491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backend lessons in pictures</title>
+<meta name="claude:search" content="Visual study notes for learning Java backend engineering with Spring Boot, one lesson per tab. Each lesson is drawn as flowcharts and box-and-arrow diagrams with short captions, a few things to remember, and self-check questions with hidden answers. Covers the JDK and Maven, dependency injection and bean scopes, how an HTTP request reaches a controller, layered architecture with DTOs, and records, Optional and lambdas, each with numbered step-by-step stories and a searchable glossary of keywords and full forms.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#e9eaec,#141517);--card:light-dark(#ffffff,#1f2124);--ink:light-dark(#111214,#ececed);
+--mut:light-dark(#585c63,#9ea3ab);--line:light-dark(#c3c6cc,#3b3e44);--acc:#ff4f00;
+--soft:light-dark(#ffe6da,#3b1f12);--good:light-dark(#0a7a44,#52cf8f);--bad:light-dark(#c62d00,#ff7a47)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(22px,3.5vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1040px;margin:0 auto}
+header{background:#111214;color:#f3f3f4}
+header h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:600;letter-spacing:-.01em}
+header p{margin:0;color:#b9bcc2;max-width:62ch}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+nav a{flex:none;text-decoration:none;color:#f3f3f4;border:1.5px solid #44474d;border-radius:999px;padding:10px 16px;min-height:44px;display:inline-flex;align-items:center;font-weight:500}
+nav a:hover{border-color:#8a8e95}
+nav a[aria-current=page]{background:var(--acc);border-color:var(--acc);color:#fff}
+nav a:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+section.lesson{display:none}section.lesson.on{display:block}
+h2{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 8px;font-weight:600}
+.big{font-size:19px;max-width:62ch;margin:0 0 8px}
+.topics{color:var(--mut);margin:0 0 8px}
+h3{font-size:22px;margin:40px 0 4px;font-weight:600;line-height:1.2}
+h3+p.cap{margin-top:0}
+.cap{color:var(--mut);max-width:68ch;margin:6px 0 14px}
+figure{margin:0 0 14px;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:16px}
+figcaption{color:var(--mut);font-size:15px;margin-top:10px}
+.scroll{overflow-x:auto}
+svg.dg{width:100%;height:auto;display:block;color:var(--ink)}
+svg.dg text{fill:currentColor;font:13px Geist,system-ui,sans-serif}
+svg.dg .t{font-weight:600}
+svg.dg .s{font-size:11.5px;fill:var(--mut)}
+svg.dg .m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:11.5px}
+svg.dg .b{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+svg.dg .g{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+svg.dg .h{fill:var(--soft);stroke:var(--acc);stroke-width:2}
+svg.dg .d{stroke-dasharray:5 4}
+svg.dg .ln{stroke:currentColor;stroke-width:1.5;fill:none}
+svg.dg .la{stroke:var(--acc);stroke-width:2;fill:none}
+svg.dg .ok{fill:var(--good)}svg.dg .no{fill:var(--bad)}
+svg.dg .busy{fill:var(--acc)}svg.dg .free{fill:var(--bg);stroke:var(--line)}
+.rem{background:var(--soft);border-radius:12px;padding:14px 18px;margin:14px 0 0}
+.rem b{display:block;margin-bottom:4px}
+.rem ul{margin:0;padding-left:20px}
+.flow{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center}
+.st{background:var(--card);border:1.5px solid var(--line);border-radius:10px;padding:8px 12px;line-height:1.3}
+.st small{display:block;color:var(--mut);font-size:13px}
+.st.h{border-color:var(--acc);background:var(--soft)}
+.ar{color:var(--mut);font-size:18px}
+.lane{margin:4px 0 12px}
+.lane>b{display:block;font-size:14px;color:var(--mut);margin-bottom:6px;font-weight:500}
+.nest{border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card)}
+.nest .nest{margin-top:10px;background:var(--bg)}
+.nest .nest .nest{background:var(--card)}
+.nest .nest .nest .nest{background:var(--bg)}
+.nest.h{border-color:var(--acc);border-width:2px}
+.nest>b{display:block}.nest>span{display:block;color:var(--mut);font-size:14px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.two>div{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px 16px}
+.two>div.h{border-color:var(--acc)}
+.two h4{margin:0 0 8px;font-size:17px}
+pre{margin:8px 0;background:var(--bg);border-radius:8px;padding:10px 12px;font:13px/1.5 "Geist Mono",ui-monospace,Menlo,monospace;overflow-x:auto}
+code{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.92em;overflow-wrap:anywhere}
+.y{color:var(--good);font-weight:600}.n{color:var(--bad);font-weight:600}
+ul.ck{list-style:none;padding:0;margin:0}ul.ck li{padding:3px 0}
+.vs{display:grid;gap:0}
+.vrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.vrow .st{font-weight:500}
+.vrow .out{background:var(--bad);color:#fff;border-radius:8px;padding:6px 10px;font-weight:600;font-size:14px;white-space:nowrap}
+.down{color:var(--mut);padding:2px 0 2px 18px;font-size:13px}
+.vrow.end .st{border-color:var(--good)}
+.raw{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:0;border-radius:10px;overflow:hidden;font-size:14px}
+.raw>div{padding:6px 10px;border-bottom:1px solid var(--line)}
+.raw .c{font-family:"Geist Mono",ui-monospace,Menlo,monospace;background:var(--bg);overflow-wrap:anywhere}
+.raw .l{color:var(--mut)}
+.raw .c.k{color:var(--acc);font-weight:500}
+.tl{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px 10px;font-size:15px}
+.tl>div{padding:6px 10px;border-radius:8px;background:var(--bg)}
+.tl .hd{background:none;font-weight:600;padding-bottom:0}
+.tl .x{background:var(--soft);border:1.5px solid var(--acc)}
+details{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:0 16px;margin:8px 0}
+summary{cursor:pointer;padding:12px 0;font-weight:500;min-height:44px}
+details p{margin:0 0 12px;color:var(--ink)}
+.qs{margin-top:44px}
+.qs h3{margin-top:0}
+.next{margin-top:28px;color:var(--mut)}
+.chg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.chg>div{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px}
+.chg>div.h{border-color:var(--acc);background:var(--soft)}
+.chg small{display:block;color:var(--mut)}
+.story{list-style:none;padding:0;margin:0;counter-reset:s}
+.story>li{position:relative;padding:0 0 18px 44px}
+.story>li:not(.ph)::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--card);border:1.5px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:600}
+.story>li:not(.ph)::after{content:"";position:absolute;left:15px;top:32px;bottom:2px;border-left:1.5px solid var(--line)}
+.story>li:last-child::after{display:none}
+.story>li.ph{padding:6px 0 12px;font-weight:600;font-size:15px;color:var(--acc)}
+.story .sh{font-weight:500;line-height:1.35;padding-top:4px}
+.story p{margin:4px 0 0;color:var(--mut);font-size:15px;max-width:72ch}
+.story pre{margin:6px 0 0}
+.who{display:inline-block;font-size:12.5px;font-weight:600;border-radius:6px;padding:1px 8px;margin-right:6px;background:var(--bg);border:1px solid var(--line);color:var(--ink);vertical-align:1px}
+.who.me{background:var(--soft);border-color:var(--acc)}
+.who.db{border-color:var(--good)}
+.who.bad{border-color:var(--bad);color:var(--bad)}
+.gl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:10px;margin-top:10px}
+.gl>div{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px 14px}
+.gl b{font-size:16px}
+.gl i{display:block;font-style:normal;color:var(--acc);font-size:13.5px;font-weight:500}
+.gl p{margin:4px 0 0;font-size:14.5px;line-height:1.45}
+.gls{margin-top:44px}
+.gls h3{margin-top:0}
+.glf{width:100%;max-width:420px;font:16px Geist,system-ui,sans-serif;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);min-height:44px}
+.glf:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.gl>div[hidden]{display:none}
+@media(max-width:600px){.raw{grid-template-columns:1fr}.raw .l{border-bottom:2px solid var(--line);padding-top:0}.tl{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+    <marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff4f00"/></marker>
+  </defs>
+</svg>
+
+<header class="band">
+  <div class="wrap">
+    <h1>Backend lessons in pictures</h1>
+    <p>One lesson per tab. Each one starts with the big picture, then numbered step-by-step stories of what really happens, then questions, then a searchable list of every keyword with its full form.</p>
+    <nav aria-label="Lessons">
+      <a href="#lesson-1" data-l="lesson-1">1 · Java toolchain</a>
+      <a href="#lesson-2" data-l="lesson-2">2 · Spring core</a>
+      <a href="#lesson-3" data-l="lesson-3">3 · Life of a request</a>
+      <a href="#lesson-4" data-l="lesson-4">4 · Architecture</a>
+      <a href="#lesson-5" data-l="lesson-5">5 · Modern Java I</a>
+    </nav>
+  </div>
+</header>
+
+<main class="band"><div class="wrap">
+
+<!-- ===================== LESSON 1 ===================== -->
+<section class="lesson" id="lesson-1">
+  <h2>Java toolchain</h2>
+  <p class="big">You write <code>.java</code>. Maven compiles it and fetches the libraries. The JVM runs the result.</p>
+  <p class="topics">JDK vs JRE vs JVM · Maven lifecycle · transitive dependencies</p>
+
+  <h3>JDK, JRE and JVM fit inside each other</h3>
+  <figure>
+    <div class="nest">
+      <b>JDK: what you need to build</b>
+      <span>javac (compiler) · jar · jshell · javap · jstack · jfr</span>
+      <div class="nest">
+        <b>JRE: what you need to run</b>
+        <span>standard library: java.lang · java.util · java.time · java.net</span>
+        <div class="nest h">
+          <b>JVM: the engine</b>
+          <span>loads classes → checks them → runs them → frees unused memory</span>
+        </div>
+      </div>
+    </div>
+    <figcaption>Your laptop needs the whole JDK. A server that only runs the jar needs just the runtime (a JRE).</figcaption>
+  </figure>
+
+  <h3>Compile once, run on any machine</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 200" role="img" aria-label="javac turns Movie.java into Movie.class bytecode once; the same class file runs on a Mac, Linux or Windows JVM.">
+      <rect class="b" x="10" y="78" width="110" height="44" rx="8"/>
+      <text class="t" x="65" y="105" text-anchor="middle">Movie.java</text>
+      <line class="ln" x1="120" y1="100" x2="196" y2="100" marker-end="url(#ar)"/>
+      <text class="s" x="158" y="92" text-anchor="middle">javac</text>
+      <rect class="h" x="200" y="70" width="140" height="60" rx="8"/>
+      <text class="t" x="270" y="96" text-anchor="middle">Movie.class</text>
+      <text class="s" x="270" y="114" text-anchor="middle">bytecode, same everywhere</text>
+      <line class="ln" x1="340" y1="100" x2="426" y2="40" marker-end="url(#ar)"/>
+      <line class="ln" x1="340" y1="100" x2="426" y2="100" marker-end="url(#ar)"/>
+      <line class="ln" x1="340" y1="100" x2="426" y2="160" marker-end="url(#ar)"/>
+      <rect class="b" x="430" y="20" width="200" height="40" rx="8"/><text x="530" y="45" text-anchor="middle">JVM for Mac (ARM)</text>
+      <rect class="b" x="430" y="80" width="200" height="40" rx="8"/><text x="530" y="105" text-anchor="middle">JVM for Linux (x86)</text>
+      <rect class="b" x="430" y="140" width="200" height="40" rx="8"/><text x="530" y="165" text-anchor="middle">JVM for Windows</text>
+    </svg>
+    <figcaption>Bytecode is the same file on every machine. Each operating system gets its own JVM, and that's the part that differs.</figcaption>
+  </figure>
+
+  <h3>What the JVM does with a .class file</h3>
+  <figure>
+    <div class="flow">
+      <div class="st">Class loader<small>loads a class the first time it's used</small></div><span class="ar">→</span>
+      <div class="st">Verifier<small>checks the bytecode is safe</small></div><span class="ar">→</span>
+      <div class="st">Interpreter<small>runs it right away, but slowly</small></div><span class="ar">→</span>
+      <div class="st h">JIT compiler<small>compiles "hot" methods to fast machine code</small></div>
+    </div>
+    <div class="flow" style="margin-top:12px">
+      <div class="st">Garbage collector<small>runs alongside, freeing objects nothing points to</small></div>
+    </div>
+    <figcaption>Your <code>java -version</code> output says "mixed mode": interpreter plus JIT. This is why Java apps get faster after a minute of warm-up.</figcaption>
+  </figure>
+
+  <h3>Maven phases run in a fixed order</h3>
+  <figure>
+    <div class="flow">
+      <div class="st">validate</div><span class="ar">→</span>
+      <div class="st">compile<small>.java → target/classes</small></div><span class="ar">→</span>
+      <div class="st">test<small>runs JUnit, stops if any fail</small></div><span class="ar">→</span>
+      <div class="st h">package<small>builds target/bms.jar</small></div><span class="ar">→</span>
+      <div class="st">verify<small>integration tests</small></div><span class="ar">→</span>
+      <div class="st">install<small>copies to ~/.m2</small></div><span class="ar">→</span>
+      <div class="st">deploy<small>uploads to a shared repo</small></div>
+    </div>
+    <figcaption><code>./mvnw package</code> runs every phase up to and including <b>package</b>, so tests always run first. <code>-DskipTests</code> skips them. <code>clean</code> is a separate lifecycle: it just deletes <code>target/</code>.</figcaption>
+  </figure>
+
+  <h3>You declare a few libraries and get dozens</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 250" role="img" aria-label="bms declares starters directly; each starter pulls in more libraries, such as Tomcat, Jackson and Hibernate, which bms never declared.">
+      <text class="s" x="200" y="16">you wrote these in pom.xml</text>
+      <text class="s" x="440" y="16">Maven pulled these in for you</text>
+      <rect class="h" x="10" y="105" width="90" height="40" rx="8"/><text class="t" x="55" y="130" text-anchor="middle">bms</text>
+      <rect class="b" x="170" y="40" width="200" height="34" rx="8"/><text x="270" y="62" text-anchor="middle">starter-webmvc</text>
+      <rect class="b" x="170" y="108" width="200" height="34" rx="8"/><text x="270" y="130" text-anchor="middle">starter-data-jpa</text>
+      <rect class="b" x="170" y="176" width="200" height="34" rx="8"/><text x="270" y="198" text-anchor="middle">postgresql, flyway, validation</text>
+      <line class="ln" x1="100" y1="125" x2="166" y2="57" marker-end="url(#ar)"/>
+      <line class="ln" x1="100" y1="125" x2="166" y2="125" marker-end="url(#ar)"/>
+      <line class="ln" x1="100" y1="125" x2="166" y2="193" marker-end="url(#ar)"/>
+      <g>
+        <rect class="g d" x="440" y="26" width="190" height="26" rx="6"/><text x="452" y="44">spring-webmvc</text>
+        <rect class="g d" x="440" y="58" width="190" height="26" rx="6"/><text x="452" y="76">tomcat-embed-core</text>
+        <rect class="g d" x="440" y="90" width="190" height="26" rx="6"/><text x="452" y="108">jackson-databind</text>
+        <rect class="g d" x="440" y="122" width="190" height="26" rx="6"/><text x="452" y="140">hibernate-core</text>
+        <rect class="g d" x="440" y="154" width="190" height="26" rx="6"/><text x="452" y="172">HikariCP</text>
+        <text class="s" x="452" y="200">… and many more</text>
+      </g>
+      <line class="ln" x1="370" y1="57" x2="436" y2="39" marker-end="url(#ar)"/>
+      <line class="ln" x1="370" y1="57" x2="436" y2="71" marker-end="url(#ar)"/>
+      <line class="ln" x1="370" y1="57" x2="436" y2="103" marker-end="url(#ar)"/>
+      <line class="ln" x1="370" y1="125" x2="436" y2="135" marker-end="url(#ar)"/>
+      <line class="ln" x1="370" y1="125" x2="436" y2="167" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>These are <b>transitive dependencies</b>: the dependencies of your dependencies. You never wrote "Tomcat" anywhere, but it's in your app.</figcaption>
+  </figure>
+
+  <h3>When two paths want different versions, the nearest wins</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 190" role="img" aria-label="Path app to A to commons-x 1.0 is shorter than app to B to C to commons-x 2.0, so Maven keeps 1.0 and B may crash at runtime.">
+      <rect class="b" x="10" y="72" width="70" height="40" rx="8"/><text class="t" x="45" y="97" text-anchor="middle">app</text>
+      <rect class="b" x="130" y="20" width="70" height="36" rx="8"/><text x="165" y="43" text-anchor="middle">A</text>
+      <rect class="h" x="260" y="20" width="200" height="36" rx="8"/><text x="360" y="43" text-anchor="middle">commons-x 1.0  ✓ kept (2 steps)</text>
+      <rect class="b" x="130" y="128" width="70" height="36" rx="8"/><text x="165" y="151" text-anchor="middle">B</text>
+      <rect class="b" x="250" y="128" width="70" height="36" rx="8"/><text x="285" y="151" text-anchor="middle">C</text>
+      <rect class="g d" x="370" y="128" width="200" height="36" rx="8"/><text x="470" y="151" text-anchor="middle">commons-x 2.0  ✗ dropped (3 steps)</text>
+      <line class="ln" x1="80" y1="92" x2="126" y2="40" marker-end="url(#ar)"/>
+      <line class="ln" x1="200" y1="38" x2="256" y2="38" marker-end="url(#ar)"/>
+      <line class="ln" x1="80" y1="92" x2="126" y2="146" marker-end="url(#ar)"/>
+      <line class="ln" x1="200" y1="146" x2="246" y2="146" marker-end="url(#ar)"/>
+      <line class="ln" x1="320" y1="146" x2="366" y2="146" marker-end="url(#ar)"/>
+      <text class="s" x="470" y="186" text-anchor="middle">B needed 2.0 → crashes at runtime: NoSuchMethodError</text>
+    </svg>
+    <figcaption>Only one version of a library can be loaded. Your code compiles, then breaks at runtime. <code>./mvnw dependency:tree -Dverbose</code> shows which version lost.</figcaption>
+  </figure>
+
+  <h3>Step by step: what happens when you type <code>./mvnw package</code></h3>
+  <p class="cap">Each step below is something that really happens on your laptop, in order.</p>
+  <figure>
+    <ol class="story">
+      <li class="ph">Getting Maven ready</li>
+      <li><div class="sh"><span class="who">you</span>run <code>./mvnw package</code> in the bms folder</div><p><code>mvnw</code> is a small shell script (the Maven wrapper). It reads <code>.mvn/wrapper/maven-wrapper.properties</code> to see which Maven version the project wants.</p></li>
+      <li><div class="sh"><span class="who">wrapper</span>downloads that exact Maven version, but only the first time</div><p>It's stored under <code>~/.m2/wrapper/</code>. Later runs reuse it, so everyone on the team builds with the same Maven.</p></li>
+      <li><div class="sh"><span class="who">Maven</span>reads <code>pom.xml</code></div><p>It finds the parent <code>spring-boot-starter-parent</code>, downloads that parent pom, and merges it in. The parent brings the BOM (hundreds of pinned versions) and the default plugin settings.</p></li>
+      <li class="ph">Resolving dependencies</li>
+      <li><div class="sh"><span class="who">Maven</span>builds the full dependency tree</div><p>It starts from your 6 or so declared dependencies, reads each one's own pom, and follows them down to every transitive dependency. Where two paths ask for different versions, the nearest wins, unless the BOM pins a version.</p></li>
+      <li><div class="sh"><span class="who">Maven</span>downloads any missing jars from Maven Central into <code>~/.m2/repository</code></div><p>The path follows the coordinates, e.g. <code>~/.m2/repository/org/postgresql/postgresql/42.x/postgresql-42.x.jar</code>. Jars already downloaded are never fetched again, which is why only the first build is slow.</p></li>
+      <li class="ph">Running the phases in order</li>
+      <li><div class="sh"><span class="who">resources plugin</span>copies <code>src/main/resources</code> into <code>target/classes</code></div><p>That includes <code>application.properties</code> and your Flyway <code>db/migration/*.sql</code> files.</p></li>
+      <li><div class="sh"><span class="who">compiler plugin</span>runs javac: <code>src/main/java/**/*.java</code> → <code>target/classes/**/*.class</code></div><p>The classpath is all the jars from the dependency tree. A type error stops the build here.</p></li>
+      <li><div class="sh"><span class="who">compiler plugin</span>compiles the tests into <code>target/test-classes</code></div><p>Test-scope jars (JUnit, Mockito, MockMvc) are added to the classpath only for this step and the next one.</p></li>
+      <li><div class="sh"><span class="who">surefire plugin</span>runs every <code>*Test</code> class</div><p>Reports go to <code>target/surefire-reports</code>. One failing test → <code>BUILD FAILURE</code>, and no jar gets built.</p></li>
+      <li><div class="sh"><span class="who">jar plugin</span>zips <code>target/classes</code> into a small jar</div><p>This jar holds only your own code, so it can't run on its own yet.</p></li>
+      <li><div class="sh"><span class="who me">spring-boot plugin</span>"repackages" it into a fat jar</div><p>It puts every dependency jar inside <code>BOOT-INF/lib/</code>, your classes in <code>BOOT-INF/classes/</code>, and a small launcher at the top. <code>META-INF/MANIFEST.MF</code> says <code>Main-Class: …JarLauncher</code> and <code>Start-Class: com.lakshya.bms.BmsApplication</code>.</p></li>
+      <li><div class="sh"><span class="who">Maven</span>prints <code>BUILD SUCCESS</code></div><p>The result is <code>target/bms-0.0.1-SNAPSHOT.jar</code>, a single file that contains Tomcat, Spring, Jackson, Hibernate and your code.</p></li>
+    </ol>
+  </figure>
+
+  <h3>Step by step: what happens when you run <code>java -jar target/bms.jar</code></h3>
+  <figure>
+    <ol class="story">
+      <li><div class="sh"><span class="who">OS</span>starts the <code>java</code> program from your JDK or JRE</div><p>It's found through <code>JAVA_HOME</code> or <code>PATH</code>. The JVM sets up its memory: the heap (for objects), metaspace (for class info), and a stack for the main thread.</p></li>
+      <li><div class="sh"><span class="who">JVM</span>opens the jar and reads <code>META-INF/MANIFEST.MF</code></div><p>The manifest names <code>Main-Class</code>: Spring Boot's <code>JarLauncher</code>, not your class yet.</p></li>
+      <li><div class="sh"><span class="who">JarLauncher</span>creates a class loader that can read the jars nested inside <code>BOOT-INF/lib</code></div><p>Normal Java can't load a jar that sits inside another jar. Spring Boot's launcher adds that ability.</p></li>
+      <li><div class="sh"><span class="who">JarLauncher</span>calls <code>BmsApplication.main()</code> (the <code>Start-Class</code>)</div><p>From here your code is in charge, and Spring starts up (Lesson 2 shows each step).</p></li>
+      <li><div class="sh"><span class="who">JVM</span>loads classes lazily, one at a time, the first time each is used</div><p>Each class is found by the class loader, checked by the verifier, then run by the interpreter.</p></li>
+      <li><div class="sh"><span class="who">JIT</span>watches which methods run often and compiles them to native machine code</div><p>The first requests are a bit slower. After warm-up, the hot paths (Jackson, Hibernate, your services) run as machine code.</p></li>
+      <li><div class="sh"><span class="who">GC</span>runs in the background, freeing objects that are no longer reachable</div><p>Each request creates many short-lived objects (DTOs, strings). The GC cleans them up cheaply in the "young generation" part of the heap.</p></li>
+    </ol>
+  </figure>
+
+  <div class="rem"><b>Remember</b><ul>
+    <li>JDK ⊃ JRE ⊃ JVM. Build with the JDK, run on the JRE.</li>
+    <li>Asking Maven for a phase runs every phase before it.</li>
+    <li>Spring Boot's parent pom pins tested versions (a "BOM"), which is why your dependencies have no <code>&lt;version&gt;</code>.</li>
+  </ul></div>
+
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>You only need to run a jar on a server. Do you need the JDK?</summary><p>No, a runtime is enough. In Docker, use a JRE image (e.g. <code>eclipse-temurin:25-jre</code>) with your fat jar inside.</p></details>
+    <details><summary>Why does <code>./mvnw package</code> run your tests?</summary><p>Because <b>test</b> comes before <b>package</b> in the lifecycle, and every earlier phase runs. Skip them with <code>-DskipTests</code>.</p></details>
+    <details><summary>It compiles, but crashes with <code>NoSuchMethodError</code> inside a library. Why?</summary><p>Most likely a version conflict: two libraries wanted different versions of a transitive dependency, and Maven kept the nearer (older) one. Run <code>./mvnw dependency:tree -Dverbose</code> to find it.</p></details>
+    <details><summary>Why do your dependencies have no version?</summary><p>The <code>spring-boot-starter-parent</code> imports Spring Boot's BOM, which pins a tested set of versions.</p></details>
+  </div>
+
+  <div class="gls"><h3>Keywords and full forms</h3>
+    <input class="glf" type="search" id="glf-1" placeholder="Filter keywords…" aria-label="Filter Lesson 1 keywords">
+    <div class="gl">
+      <div><b>JDK</b><i>Java Development Kit</i><p>Everything to build and run Java: compiler (javac), runtime and tools.</p></div>
+      <div><b>JRE</b><i>Java Runtime Environment</i><p>The JVM plus the standard library. Enough to run a jar, not to compile code.</p></div>
+      <div><b>JVM</b><i>Java Virtual Machine</i><p>The program that loads, checks and runs bytecode, and manages memory.</p></div>
+      <div><b>Bytecode</b><i>contents of a .class file</i><p>Instructions for the JVM, not for a real CPU. That's why the same file runs on any OS.</p></div>
+      <div><b>javac</b><i>Java compiler</i><p>Turns <code>.java</code> source into <code>.class</code> bytecode.</p></div>
+      <div><b>JIT</b><i>Just-In-Time compiler</i><p>Compiles frequently used ("hot") methods to native machine code while the app runs.</p></div>
+      <div><b>HotSpot</b><i>the standard JVM implementation</i><p>Named for its trick of finding hot spots in code to JIT-compile. "64-Bit Server VM" in your <code>java -version</code> is HotSpot.</p></div>
+      <div><b>GC</b><i>Garbage Collector</i><p>Frees memory used by objects that nothing references any more. You never call <code>free()</code> in Java.</p></div>
+      <div><b>Heap</b><i>shared object memory</i><p>Where every <code>new</code> object lives. Shared by all threads, cleaned by the GC. Sized with <code>-Xmx</code>.</p></div>
+      <div><b>Stack</b><i>per-thread memory</i><p>Holds method calls and local variables for one thread. Too-deep recursion → <code>StackOverflowError</code>.</p></div>
+      <div><b>Metaspace</b><i>class metadata memory</i><p>Where the JVM keeps information about loaded classes (methods, fields). Outside the heap.</p></div>
+      <div><b>Class loader</b><i></i><p>Finds a <code>.class</code> file (in a folder or a jar) and loads it into the JVM the first time it's needed.</p></div>
+      <div><b>Classpath</b><i></i><p>The list of folders and jars where the class loader looks for classes.</p></div>
+      <div><b>CDS</b><i>Class Data Sharing</i><p>Pre-processed core classes for faster startup. The "sharing" in your <code>java -version</code>.</p></div>
+      <div><b>LTS</b><i>Long-Term Support</i><p>A Java version that gets security fixes for years: 8, 11, 17, 21, 25.</p></div>
+      <div><b>OpenJDK</b><i>Open Java Development Kit</i><p>The open-source code of Java. Temurin, Corretto, Zulu and Oracle JDK are builds of it.</p></div>
+      <div><b>Temurin</b><i>Eclipse Adoptium's JDK build</i><p>A free, widely used OpenJDK build. It's what you installed.</p></div>
+      <div><b>JAVA_HOME</b><i>environment variable</i><p>Points to the JDK folder, so tools like Maven know which Java to use.</p></div>
+      <div><b>jlink</b><i>Java linker</i><p>Builds a trimmed runtime containing only the JDK modules your app needs.</p></div>
+      <div><b>Maven</b><i>build tool</i><p>Downloads dependencies and runs the build (compile, test, package) as described in <code>pom.xml</code>.</p></div>
+      <div><b>POM</b><i>Project Object Model</i><p>Maven's description of a project: <code>pom.xml</code> lists coordinates, parent, dependencies and plugins.</p></div>
+      <div><b>Parent POM</b><i></i><p>A pom you inherit settings from. <code>spring-boot-starter-parent</code> gives versions and plugin config.</p></div>
+      <div><b>Artifact</b><i></i><p>Anything Maven builds or downloads, usually a jar.</p></div>
+      <div><b>GAV</b><i>groupId : artifactId : version</i><p>An artifact's unique coordinates, e.g. <code>org.postgresql:postgresql:42.7.4</code>.</p></div>
+      <div><b>SNAPSHOT</b><i>work-in-progress version</i><p><code>0.0.1-SNAPSHOT</code> may change at any time. A release version never changes once published.</p></div>
+      <div><b>Lifecycle</b><i></i><p>An ordered list of phases. Maven has three: clean, default (build) and site.</p></div>
+      <div><b>Phase</b><i></i><p>A named step in a lifecycle (compile, test, package…). Asking for one runs all the phases before it.</p></div>
+      <div><b>Plugin / goal</b><i></i><p>A plugin is code that does the work. A goal is one of its tasks (e.g. <code>compiler:compile</code>). Goals are attached to phases.</p></div>
+      <div><b>Surefire / Failsafe</b><i>Maven test plugins</i><p>Surefire runs unit tests in <code>test</code>. Failsafe runs integration tests in <code>verify</code>.</p></div>
+      <div><b>Maven Central</b><i>public repository</i><p>The main online store of open-source Java jars, where Maven downloads from by default.</p></div>
+      <div><b>~/.m2</b><i>local repository</i><p>The cache of downloaded jars on your laptop. <code>install</code> also puts your own jars here.</p></div>
+      <div><b>mvnw</b><i>Maven wrapper</i><p>A script that downloads and runs the exact Maven version the project needs.</p></div>
+      <div><b>Dependency</b><i></i><p>A library your code uses, declared in <code>pom.xml</code>.</p></div>
+      <div><b>Transitive dependency</b><i></i><p>A dependency of one of your dependencies. You get it automatically.</p></div>
+      <div><b>Scope</b><i>compile · test · runtime · provided</i><p>Where a dependency is available: everywhere, tests only, at runtime only, or supplied by the server.</p></div>
+      <div><b>BOM</b><i>Bill of Materials</i><p>A pom that only pins versions. Importing it means you can skip <code>&lt;version&gt;</code> on dependencies.</p></div>
+      <div><b>dependencyManagement</b><i>pom section</i><p>Sets versions for dependencies <i style="display:inline;color:inherit">if</i> they're used, without adding them.</p></div>
+      <div><b>Exclusion</b><i></i><p>Removes one transitive dependency from the tree, e.g. Tomcat to swap in Jetty.</p></div>
+      <div><b>Starter</b><i>Spring Boot dependency bundle</i><p>One dependency that brings a whole tested set, e.g. <code>starter-webmvc</code> = Spring MVC + Tomcat + Jackson.</p></div>
+      <div><b>JAR</b><i>Java ARchive</i><p>A zip file of <code>.class</code> files plus metadata.</p></div>
+      <div><b>Fat jar</b><i>also "uber jar"</i><p>A jar that contains all its dependencies, so <code>java -jar</code> works anywhere.</p></div>
+      <div><b>WAR</b><i>Web Application Archive</i><p>The older format for deploying into a separately installed Tomcat.</p></div>
+      <div><b>MANIFEST.MF</b><i>jar manifest</i><p>A text file inside a jar. <code>Main-Class</code> tells <code>java -jar</code> where to start.</p></div>
+      <div><b>NoSuchMethodError</b><i>runtime error</i><p>Code was compiled against one version of a library but runs with another that lacks the method.</p></div>
+      <div><b>ClassNotFoundException</b><i>runtime error</i><p>The class loader couldn't find a class on the classpath. Usually a missing or excluded dependency.</p></div>
+      <div><b>SBOM</b><i>Software Bill of Materials</i><p>A full list of every library inside an app, used to check for known vulnerabilities.</p></div>
+      <div><b>CVE</b><i>Common Vulnerabilities and Exposures</i><p>The public ID for a security flaw, e.g. Log4Shell is CVE-2021-44228.</p></div>
+      <div><b>Gradle</b><i>alternative build tool</i><p>Does the same job as Maven, using Groovy or Kotlin scripts. Faster and more flexible.</p></div>
+      <div><b>Spring Initializr</b><i>start.spring.io</i><p>Generates a new Spring Boot project skeleton with the dependencies you choose.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LESSON 2 ===================== -->
+<section class="lesson" id="lesson-2">
+  <h2>Spring core</h2>
+  <p class="big">Your classes say what they need. Spring creates every object once and hands each class its parts.</p>
+  <p class="topics">IoC / dependency injection · bean scopes · constructor vs field injection</p>
+
+  <h3>Without DI vs with DI</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 256" role="img" aria-label="Without DI, ShowService builds its own repository and connection pool with new. With DI, the Spring container builds the parts and passes them into ShowService's constructor.">
+      <text class="t" x="10" y="18">Without DI</text>
+      <rect class="b" x="10" y="30" width="290" height="170" rx="10"/>
+      <text class="t" x="24" y="54">ShowService</text>
+      <text class="m" x="24" y="82">repo = new JpaShowRepository(</text>
+      <text class="m" x="36" y="100">new HikariDataSource(</text>
+      <text class="m" x="48" y="118">url, user, password))</text>
+      <text class="m" x="24" y="144">checker = new ShowClashChecker(…)</text>
+      <text class="no" x="24" y="228">✗ can't test without a real DB</text>
+      <text class="no" x="24" y="246">✗ to change the DB, edit the service</text>
+
+      <text class="t" x="330" y="18">With DI</text>
+      <rect class="g d" x="330" y="30" width="300" height="170" rx="10"/>
+      <text class="s" x="344" y="50">Spring container</text>
+      <rect class="b" x="344" y="62" width="130" height="30" rx="6"/><text x="409" y="82" text-anchor="middle">ShowRepository</text>
+      <rect class="b" x="344" y="102" width="130" height="30" rx="6"/><text x="409" y="122" text-anchor="middle">MovieRepository</text>
+      <rect class="b" x="344" y="142" width="130" height="30" rx="6"/><text x="409" y="162" text-anchor="middle">ShowClashChecker</text>
+      <rect class="h" x="516" y="92" width="104" height="50" rx="8"/><text class="t" x="568" y="114" text-anchor="middle">ShowService</text><text class="s" x="568" y="130" text-anchor="middle">just receives</text>
+      <line class="ln" x1="474" y1="77" x2="512" y2="108" marker-end="url(#ar)"/>
+      <line class="ln" x1="474" y1="117" x2="512" y2="117" marker-end="url(#ar)"/>
+      <line class="ln" x1="474" y1="157" x2="512" y2="128" marker-end="url(#ar)"/>
+      <text class="ok" x="344" y="228">✓ tests pass in fakes  ✓ swap parts freely</text>
+    </svg>
+    <figcaption>DI is just "pass parts in through the constructor". You could wire everything by hand in <code>main</code>. Spring does that wiring for you automatically.</figcaption>
+  </figure>
+
+  <h3>What Spring does when the app starts</h3>
+  <figure>
+    <div class="flow">
+      <div class="st">Scan<small>find @Service, @Repository… under com.lakshya.bms</small></div><span class="ar">→</span>
+      <div class="st">Recipes<small>one bean definition per class</small></div><span class="ar">→</span>
+      <div class="st">Graph<small>who needs whom</small></div><span class="ar">→</span>
+      <div class="st">Create<small>deepest parts first</small></div><span class="ar">→</span>
+      <div class="st">Wrap<small>proxies for @Transactional</small></div><span class="ar">→</span>
+      <div class="st h">Ready<small>Tomcat takes requests</small></div>
+    </div>
+    <figcaption>A wiring mistake stops the app <b>at startup</b>, not on the first request: a missing bean, two candidates for one slot, or a circular dependency.</figcaption>
+  </figure>
+
+  <h3>The real graph in BMS</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 200" role="img" aria-label="ShowController depends on ShowService, which depends on ShowRepository, MovieRepository, ScreenRepository and ShowClashChecker.">
+      <rect class="b" x="10" y="80" width="140" height="40" rx="8"/><text class="t" x="80" y="105" text-anchor="middle">ShowController</text>
+      <rect class="h" x="200" y="80" width="130" height="40" rx="8"/><text class="t" x="265" y="105" text-anchor="middle">ShowService</text>
+      <line class="ln" x1="150" y1="100" x2="196" y2="100" marker-end="url(#ar)"/>
+      <text class="s" x="173" y="92" text-anchor="middle">needs</text>
+      <rect class="b" x="420" y="10" width="200" height="32" rx="8"/><text x="520" y="31" text-anchor="middle">ShowRepository</text>
+      <rect class="b" x="420" y="60" width="200" height="32" rx="8"/><text x="520" y="81" text-anchor="middle">MovieRepository</text>
+      <rect class="b" x="420" y="110" width="200" height="32" rx="8"/><text x="520" y="131" text-anchor="middle">ScreenRepository</text>
+      <rect class="b" x="420" y="160" width="200" height="32" rx="8"/><text x="520" y="181" text-anchor="middle">ShowClashChecker</text>
+      <line class="ln" x1="330" y1="100" x2="416" y2="26" marker-end="url(#ar)"/>
+      <line class="ln" x1="330" y1="100" x2="416" y2="76" marker-end="url(#ar)"/>
+      <line class="ln" x1="330" y1="100" x2="416" y2="126" marker-end="url(#ar)"/>
+      <line class="ln" x1="330" y1="100" x2="416" y2="176" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>Spring builds the right-hand column first, then ShowService, then ShowController. See <code>ShowService</code>'s 4-argument constructor.</figcaption>
+  </figure>
+
+  <h3>One instance, used by every thread at the same time</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 210" role="img" aria-label="Three Tomcat threads serving users A, B and C all call the same single ShowService instance.">
+      <rect class="b" x="10" y="16" width="180" height="40" rx="8"/><text x="100" y="41" text-anchor="middle">thread exec-1 · user A</text>
+      <rect class="b" x="10" y="84" width="180" height="40" rx="8"/><text x="100" y="109" text-anchor="middle">thread exec-2 · user B</text>
+      <rect class="b" x="10" y="152" width="180" height="40" rx="8"/><text x="100" y="177" text-anchor="middle">thread exec-3 · user C</text>
+      <rect class="h" x="280" y="74" width="160" height="60" rx="10"/><text class="t" x="360" y="100" text-anchor="middle">ShowService</text><text class="s" x="360" y="118" text-anchor="middle">exactly 1 instance</text>
+      <line class="ln" x1="190" y1="36" x2="276" y2="92" marker-end="url(#ar)"/>
+      <line class="ln" x1="190" y1="104" x2="276" y2="104" marker-end="url(#ar)"/>
+      <line class="ln" x1="190" y1="172" x2="276" y2="116" marker-end="url(#ar)"/>
+      <text class="ok" x="462" y="80">✓ final fields holding beans</text>
+      <text class="ok" x="462" y="106">✓ local variables</text>
+      <text class="no" x="462" y="132">✗ a field holding request data</text>
+    </svg>
+    <figcaption>"Singleton" is the default scope. It's safe only if the bean keeps no per-request data in its fields.</figcaption>
+  </figure>
+
+  <h3>The bug a mutable field causes</h3>
+  <figure>
+    <pre>private Long currentUserId;   // a field in a singleton BookingService ✗</pre>
+    <div class="tl" role="table" aria-label="Timeline of two threads overwriting a shared field">
+      <div class="hd">time</div><div class="hd">thread for user A</div><div class="hd">thread for user B</div>
+      <div>1</div><div>currentUserId = 5</div><div></div>
+      <div>2</div><div></div><div>currentUserId = 9</div>
+      <div>3</div><div class="x">charge(currentUserId) → charges user 9 ✗</div><div></div>
+    </div>
+    <figcaption>This passes every test that sends one request at a time, and fails only under real traffic. Keep request data in local variables or method parameters.</figcaption>
+  </figure>
+
+  <h3>Bean scopes: when is a new instance made?</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 200" role="img" aria-label="Singleton: all callers share one bean. Prototype: each getBean or injection gets a new bean. Request: each HTTP request gets its own bean.">
+      <text class="t" x="10" y="18">singleton (default)</text>
+      <text class="t" x="225" y="18">prototype</text>
+      <text class="t" x="440" y="18">request</text>
+      <g>
+        <rect class="b" x="10" y="40" width="64" height="28" rx="6"/><text class="s" x="42" y="59" text-anchor="middle">caller 1</text>
+        <rect class="b" x="10" y="90" width="64" height="28" rx="6"/><text class="s" x="42" y="109" text-anchor="middle">caller 2</text>
+        <rect class="b" x="10" y="140" width="64" height="28" rx="6"/><text class="s" x="42" y="159" text-anchor="middle">caller 3</text>
+        <rect class="h" x="120" y="84" width="80" height="40" rx="8"/><text x="160" y="109" text-anchor="middle">bean</text>
+        <line class="ln" x1="74" y1="54" x2="116" y2="96" marker-end="url(#ar)"/>
+        <line class="ln" x1="74" y1="104" x2="116" y2="104" marker-end="url(#ar)"/>
+        <line class="ln" x1="74" y1="154" x2="116" y2="112" marker-end="url(#ar)"/>
+      </g>
+      <g>
+        <rect class="b" x="225" y="40" width="70" height="28" rx="6"/><text class="s" x="260" y="59" text-anchor="middle">getBean()</text>
+        <rect class="b" x="225" y="90" width="70" height="28" rx="6"/><text class="s" x="260" y="109" text-anchor="middle">getBean()</text>
+        <rect class="b" x="225" y="140" width="70" height="28" rx="6"/><text class="s" x="260" y="159" text-anchor="middle">getBean()</text>
+        <rect class="h" x="335" y="40" width="70" height="28" rx="6"/><text x="370" y="59" text-anchor="middle">bean #1</text>
+        <rect class="h" x="335" y="90" width="70" height="28" rx="6"/><text x="370" y="109" text-anchor="middle">bean #2</text>
+        <rect class="h" x="335" y="140" width="70" height="28" rx="6"/><text x="370" y="159" text-anchor="middle">bean #3</text>
+        <line class="ln" x1="295" y1="54" x2="331" y2="54" marker-end="url(#ar)"/>
+        <line class="ln" x1="295" y1="104" x2="331" y2="104" marker-end="url(#ar)"/>
+        <line class="ln" x1="295" y1="154" x2="331" y2="154" marker-end="url(#ar)"/>
+      </g>
+      <g>
+        <rect class="b" x="440" y="40" width="70" height="28" rx="6"/><text class="s" x="475" y="59" text-anchor="middle">HTTP req 1</text>
+        <rect class="b" x="440" y="90" width="70" height="28" rx="6"/><text class="s" x="475" y="109" text-anchor="middle">HTTP req 2</text>
+        <rect class="b" x="440" y="140" width="70" height="28" rx="6"/><text class="s" x="475" y="159" text-anchor="middle">HTTP req 3</text>
+        <rect class="h" x="550" y="40" width="80" height="28" rx="6"/><text x="590" y="59" text-anchor="middle">bean #1</text>
+        <rect class="h" x="550" y="90" width="80" height="28" rx="6"/><text x="590" y="109" text-anchor="middle">bean #2</text>
+        <rect class="h" x="550" y="140" width="80" height="28" rx="6"/><text x="590" y="159" text-anchor="middle">bean #3</text>
+        <line class="ln" x1="510" y1="54" x2="546" y2="54" marker-end="url(#ar)"/>
+        <line class="ln" x1="510" y1="104" x2="546" y2="104" marker-end="url(#ar)"/>
+        <line class="ln" x1="510" y1="154" x2="546" y2="154" marker-end="url(#ar)"/>
+        <text class="s" x="535" y="192" text-anchor="middle">thrown away after the response</text>
+      </g>
+    </svg>
+    <figcaption><b>Trap:</b> inject a prototype bean into a singleton and you get just one instance, because injection happens once, at startup. To get a fresh one each time, call <code>ObjectProvider&lt;T&gt;.getObject()</code>.</figcaption>
+  </figure>
+
+  <h3>Constructor injection vs field injection</h3>
+  <div class="two">
+    <div>
+      <h4>Field injection</h4>
+      <pre>@Autowired
+private ShowRepository repo;</pre>
+      <ul class="ck">
+        <li><span class="n">✗</span> can't be <code>final</code></li>
+        <li><span class="n">✗</span> <code>new ShowService()</code> in a test → repo is null</li>
+        <li><span class="n">✗</span> dependencies are hidden</li>
+        <li><span class="n">✗</span> a 9th dependency is just one more line</li>
+      </ul>
+    </div>
+    <div class="h">
+      <h4>Constructor injection (what BMS uses)</h4>
+      <pre>private final ShowRepository repo;
+ShowService(ShowRepository repo) {
+  this.repo = repo;
+}</pre>
+      <ul class="ck">
+        <li><span class="y">✓</span> <code>final</code>: never changes, so it's thread-safe</li>
+        <li><span class="y">✓</span> test: <code>new ShowService(fakeRepo)</code></li>
+        <li><span class="y">✓</span> the constructor lists every dependency</li>
+        <li><span class="y">✓</span> a long constructor shows the class does too much</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Step by step: what happens inside <code>SpringApplication.run()</code></h3>
+  <p class="cap">This all happens in the ~2 seconds between starting the app and the "Started BmsApplication" log line.</p>
+  <figure>
+    <ol class="story">
+      <li class="ph">Preparing</li>
+      <li><div class="sh"><span class="who me">your code</span><code>main()</code> calls <code>SpringApplication.run(BmsApplication.class, args)</code></div><p><code>BmsApplication</code> is the "primary source": its annotations tell Spring where to start.</p></li>
+      <li><div class="sh"><span class="who">Spring Boot</span>decides what kind of app this is</div><p>Spring MVC and the Servlet API are on the classpath, so it's a <b>servlet web app</b>. Boot will need an embedded Tomcat.</p></li>
+      <li><div class="sh"><span class="who">Spring Boot</span>builds the <b>Environment</b>: all configuration, from every source</div><p>That's <code>application.properties</code>, environment variables (like <code>BMS_DB_PASSWORD</code>), command-line args and the active profiles. When the same key appears twice, the higher-priority source wins (command line beats file).</p></li>
+      <li><div class="sh"><span class="who">Spring Boot</span>prints the banner and creates an empty <b>ApplicationContext</b></div><p>This is the container: a big map from bean name to object, plus the wiring rules.</p></li>
+      <li class="ph">Finding beans (no objects created yet)</li>
+      <li><div class="sh"><span class="who">Spring</span>component scan: reads every class under <code>com.lakshya.bms</code></div><p>Each class with <code>@Component</code>, <code>@Service</code>, <code>@Repository</code>, <code>@RestController</code> or <code>@Configuration</code> becomes a <b>BeanDefinition</b>: a recipe (class, scope, constructor). Your Spring Data repository interfaces get recipes too, for implementations generated at runtime.</p></li>
+      <li><div class="sh"><span class="who">Spring Boot</span>auto-configuration: checks a long list of "if this, then that" conditions</div><p>"Is Tomcat on the classpath? Add a Tomcat factory." "Is there a DataSource URL and no DataSource bean of mine? Add HikariCP." "Is Jackson present? Add an ObjectMapper." Each condition is a <code>@Conditional…</code> check. Run with <code>--debug</code> to see which ones matched.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>BeanFactoryPostProcessors may edit the recipes</div><p>For example, <code>${…}</code> placeholders get resolved from the Environment here.</p></li>
+      <li class="ph">Creating and wiring objects</li>
+      <li><div class="sh"><span class="who">Spring</span>creates the embedded Tomcat (not started yet) and the DataSource</div><p>HikariCP opens its first database connection(s). If Postgres is down, startup fails here.</p></li>
+      <li><div class="sh"><span class="who">Flyway</span>runs any pending migrations (<code>V1__…sql</code>, <code>V2__…</code>)</div><p>This happens before JPA starts, so the tables exist and match when Hibernate checks them (<code>ddl-auto=validate</code>).</p></li>
+      <li><div class="sh"><span class="who">Spring</span>creates every singleton bean, deepest dependencies first</div><p>To build <code>ShowController</code> it needs <code>ShowService</code>, which needs the repositories and <code>ShowClashChecker</code>. Spring builds those first, then calls each constructor with the finished parts.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>BeanPostProcessors run on each new bean</div><p>This is where <code>ShowService</code> gets wrapped in a <b>proxy</b> because it has <code>@Transactional</code> methods. Other beans receive the proxy, not the raw object.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>calls <code>@PostConstruct</code> methods, if any</div><p>Each bean is now fully ready.</p></li>
+      <li class="ph">Going live</li>
+      <li><div class="sh"><span class="who">Spring MVC</span>builds the routing table from every <code>@GetMapping</code>/<code>@PostMapping</code></div><p>This is the <b>RequestMappingHandlerMapping</b>. Two methods mapped to the same route → startup error.</p></li>
+      <li><div class="sh"><span class="who">Tomcat</span>starts on port 8080, with DispatcherServlet registered at <code>/</code></div><p>Log: <code>Tomcat started on port 8080 (http)</code>. If the port is in use → "Port 8080 was already in use".</p></li>
+      <li><div class="sh"><span class="who">Spring Boot</span>publishes <code>ApplicationReadyEvent</code> and logs "Started BmsApplication in 2.1 seconds"</div><p>The main thread finishes. Tomcat's own threads keep the JVM alive and wait for requests.</p></li>
+    </ol>
+  </figure>
+
+  <h3>Step by step: how Spring fills one constructor</h3>
+  <figure>
+    <ol class="story">
+      <li><div class="sh"><span class="who">Spring</span>looks at <code>ShowService</code>'s only constructor: 4 parameters</div><p>With one constructor, Spring uses it automatically. <code>@Autowired</code> is only needed when there are several.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>for each parameter, asks "which beans are of this type?"</div><p><code>ShowRepository</code> → exactly one bean → use it.</p></li>
+      <li><div class="sh"><span class="who bad">0 matches</span>startup fails: <code>NoSuchBeanDefinitionException</code></div><p>Usually a missing <code>@Service</code>, or a class outside the <code>com.lakshya.bms</code> package.</p></li>
+      <li><div class="sh"><span class="who bad">2+ matches</span>it picks a <code>@Primary</code> bean, or one named by <code>@Qualifier</code>, or one whose bean name matches the parameter name. Otherwise <code>NoUniqueBeanDefinitionException</code>.</div></li>
+      <li><div class="sh"><span class="who">Spring</span>if a dependency isn't built yet, builds it first (recursively)</div><p>If that chain loops back to a bean already being built → circular dependency error.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>calls <code>new ShowService(repo1, repo2, repo3, checker)</code> and stores the result</div><p>From now on, every class that asks for a <code>ShowService</code> gets this same instance (or its proxy).</p></li>
+    </ol>
+  </figure>
+
+  <div class="rem"><b>Remember</b><ul>
+    <li>IoC means the framework creates objects and calls your code. DI is one form of it: dependencies are passed in.</li>
+    <li>Beans are singletons by default and shared by ~200 threads, so keep them stateless.</li>
+    <li>Use constructor injection. With a single constructor, <code>@Autowired</code> isn't needed.</li>
+  </ul></div>
+
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>IoC vs DI? Can you do DI without a framework?</summary><p>IoC: a framework controls object creation and calls your code. DI is one form of IoC: a class receives what it needs instead of building it. Yes, you can do DI without a framework: create the objects in <code>main</code> and pass them into the constructors.</p></details>
+    <details><summary>Why is a mutable field in a <code>@Service</code> dangerous, but a <code>private final MovieRepository</code> fine?</summary><p>The service is one shared instance used by many threads at once. A mutable field gets overwritten between requests. The final field points to another bean and never changes.</p></details>
+    <details><summary>Prototype bean injected into a singleton, 1,000 requests. How many instances?</summary><p>One. It was injected once at startup. To get a new one each time, use <code>ObjectProvider.getObject()</code> or a scoped proxy.</p></details>
+    <details><summary>A second <code>PaymentGateway</code> implementation stops the app starting. Why?</summary><p><code>NoUniqueBeanDefinitionException</code>: Spring doesn't know which one to inject. Mark one <code>@Primary</code>, or choose with <code>@Qualifier("name")</code>.</p></details>
+  </div>
+
+  <div class="gls"><h3>Keywords and full forms</h3>
+    <input class="glf" type="search" id="glf-2" placeholder="Filter keywords…" aria-label="Filter Lesson 2 keywords">
+    <div class="gl">
+      <div><b>Spring Framework</b><i></i><p>The core library: the DI container, MVC, transactions, data access.</p></div>
+      <div><b>Spring Boot</b><i></i><p>A layer on top of Spring: auto-configuration, starters and an embedded server, so an app runs with almost no setup.</p></div>
+      <div><b>IoC</b><i>Inversion of Control</i><p>The framework creates your objects and calls your code, instead of your code driving everything.</p></div>
+      <div><b>DI</b><i>Dependency Injection</i><p>A class receives the objects it needs (usually through its constructor) instead of creating them.</p></div>
+      <div><b>Hollywood principle</b><i>"don't call us, we'll call you"</i><p>A nickname for IoC.</p></div>
+      <div><b>Bean</b><i></i><p>An object that Spring creates, wires and manages.</p></div>
+      <div><b>ApplicationContext</b><i>the Spring container</i><p>Holds every bean and the wiring rules. Created by <code>SpringApplication.run</code>.</p></div>
+      <div><b>BeanFactory</b><i></i><p>The basic container interface. ApplicationContext extends it with events, config and more.</p></div>
+      <div><b>BeanDefinition</b><i></i><p>The recipe for a bean (class, scope, constructor arguments), made before any object exists.</p></div>
+      <div><b>Component scan</b><i>@ComponentScan</i><p>Searches a package and everything under it for annotated classes to turn into beans.</p></div>
+      <div><b>@Component</b><i>stereotype annotation</i><p>"Make this class a bean." The general form.</p></div>
+      <div><b>@Service</b><i></i><p>A @Component for business logic. Behaves the same, but documents intent.</p></div>
+      <div><b>@Repository</b><i></i><p>A @Component for data access. It also turns database exceptions into Spring's <code>DataAccessException</code> family.</p></div>
+      <div><b>@Controller / @RestController</b><i></i><p>A web request handler. @RestController adds @ResponseBody, so return values become JSON.</p></div>
+      <div><b>@Configuration</b><i></i><p>A class that defines beans through <code>@Bean</code> methods.</p></div>
+      <div><b>@Bean</b><i></i><p>A method whose return value becomes a bean. Used for classes you didn't write (e.g. <code>Clock</code>).</p></div>
+      <div><b>@Autowired</b><i></i><p>"Inject here." Not needed on a single constructor.</p></div>
+      <div><b>@Primary</b><i></i><p>Marks the default bean when several beans share a type.</p></div>
+      <div><b>@Qualifier</b><i></i><p>Picks a specific bean by name at the injection point.</p></div>
+      <div><b>@SpringBootApplication</b><i></i><p>= @Configuration + @EnableAutoConfiguration + @ComponentScan.</p></div>
+      <div><b>Auto-configuration</b><i>@EnableAutoConfiguration</i><p>Boot adds beans automatically, based on what's on the classpath and in your config.</p></div>
+      <div><b>@ConditionalOnMissingBean</b><i>and friends: OnClass, OnProperty…</i><p>"Only create this bean if…". It's how your own beans override Boot's defaults.</p></div>
+      <div><b>Environment</b><i></i><p>All config in one place: properties files, environment variables, command-line args and profiles.</p></div>
+      <div><b>application.properties</b><i></i><p>The main config file, in <code>src/main/resources</code>. YAML (<code>.yml</code>) is the alternative format.</p></div>
+      <div><b>Profile</b><i>@Profile, spring.profiles.active</i><p>A named set of config/beans (e.g. <code>dev</code>, <code>prod</code>) switched on per environment.</p></div>
+      <div><b>Scope</b><i></i><p>How many instances of a bean exist, and for how long.</p></div>
+      <div><b>Singleton scope</b><i>default</i><p>One instance per container, shared by every caller and thread.</p></div>
+      <div><b>Prototype scope</b><i></i><p>A new instance every time the bean is requested or injected. Spring doesn't destroy these.</p></div>
+      <div><b>Request / session scope</b><i></i><p>One instance per HTTP request, or per user session.</p></div>
+      <div><b>Scoped proxy</b><i></i><p>A stand-in injected in place of a short-lived bean. It finds the real bean for the current request on every call.</p></div>
+      <div><b>ObjectProvider&lt;T&gt;</b><i></i><p>Injected instead of T. Call <code>getObject()</code> to fetch a bean lazily, or a fresh one.</p></div>
+      <div><b>BeanPostProcessor</b><i></i><p>A hook that sees every bean after it's created. It can wrap the bean in a proxy.</p></div>
+      <div><b>Proxy</b><i></i><p>An object that stands in front of the real one, adding behaviour (like transactions) before and after each call.</p></div>
+      <div><b>@PostConstruct / @PreDestroy</b><i>lifecycle callbacks</i><p>Run after the bean's dependencies are injected, and when the app shuts down.</p></div>
+      <div><b>Circular dependency</b><i></i><p>A needs B and B needs A. Spring Boot refuses to start (since 2.6).</p></div>
+      <div><b>NoSuchBeanDefinitionException</b><i></i><p>No bean exists for a type you asked for.</p></div>
+      <div><b>NoUniqueBeanDefinitionException</b><i></i><p>Several beans match and Spring can't choose.</p></div>
+      <div><b>Stateless</b><i></i><p>Keeps no per-request data in fields. Required for shared singletons.</p></div>
+      <div><b>Thread-safe</b><i></i><p>Behaves correctly when many threads use it at the same time.</p></div>
+      <div><b>ThreadLocal</b><i></i><p>A variable with a separate value per thread. Spring Security keeps the logged-in user in one.</p></div>
+      <div><b>Constructor injection</b><i></i><p>Dependencies passed through the constructor into <code>final</code> fields. Recommended.</p></div>
+      <div><b>Field injection</b><i></i><p><code>@Autowired</code> on a field. Short, but untestable without Spring, and the field can't be final.</p></div>
+      <div><b>Setter injection</b><i></i><p>Dependencies set through setter methods. For optional dependencies only.</p></div>
+      <div><b>Lombok</b><i>code-generation library</i><p><code>@RequiredArgsConstructor</code> writes the constructor for all <code>final</code> fields.</p></div>
+      <div><b>POJO</b><i>Plain Old Java Object</i><p>An ordinary class with no framework base class. Spring beans are POJOs.</p></div>
+      <div><b>SRP</b><i>Single Responsibility Principle</i><p>A class should have one reason to change. A huge constructor is a sign you're breaking it.</p></div>
+      <div><b>GoF Singleton</b><i>Gang of Four design pattern</i><p>One instance per JVM, enforced by a private constructor. Not the same as a Spring singleton.</p></div>
+      <div><b>Dagger / Guice</b><i>other DI frameworks</i><p>Dagger wires at compile time (common on Android). Guice is Google's runtime DI.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LESSON 3 ===================== -->
+<section class="lesson" id="lesson-3">
+  <h2>Life of a request</h2>
+  <p class="big">One <code>POST /movies</code> travels from curl, through Tomcat and Spring, into your controller, and back as JSON.</p>
+  <p class="topics">HTTP anatomy · Tomcat thread pool · DispatcherServlet and HandlerMapping · Jackson</p>
+
+  <h3>The whole trip</h3>
+  <figure>
+    <div class="lane"><b>Going in</b>
+      <div class="flow">
+        <div class="st">curl<small>DNS, TCP connect</small></div><span class="ar">→</span>
+        <div class="st">Tomcat<small>picks a worker thread</small></div><span class="ar">→</span>
+        <div class="st">Filters<small>encoding, CORS, later security</small></div><span class="ar">→</span>
+        <div class="st h">DispatcherServlet<small>the single front door</small></div><span class="ar">→</span>
+        <div class="st">HandlerMapping<small>POST /movies → create()</small></div><span class="ar">→</span>
+        <div class="st">Jackson + @Valid<small>JSON → MovieRequest, checked</small></div><span class="ar">→</span>
+        <div class="st h">MovieController</div><span class="ar">→</span>
+        <div class="st">MovieService</div><span class="ar">→</span>
+        <div class="st">Repository → Postgres</div>
+      </div>
+    </div>
+    <div class="lane"><b>Coming back</b>
+      <div class="flow">
+        <div class="st">MovieResponse<small>returned by the controller</small></div><span class="ar">→</span>
+        <div class="st">Jackson<small>record → JSON text</small></div><span class="ar">→</span>
+        <div class="st">Tomcat<small>writes bytes, frees the thread</small></div><span class="ar">→</span>
+        <div class="st h">201 Created<small>Location: /movies/7</small></div>
+      </div>
+    </div>
+    <figcaption>One worker thread carries the request through every box and back. That thread is busy the whole time, including while it waits for Postgres.</figcaption>
+  </figure>
+
+  <h3>Step by step: the full story of <code>POST /movies</code></h3>
+  <p class="cap">The same trip in full detail. Coloured labels show who is acting at each step: <span class="who me">your code</span> is what you wrote, <span class="who db">Postgres</span> is the database.</p>
+  <figure>
+    <ol class="story">
+      <li class="ph">On the network</li>
+      <li><div class="sh"><span class="who">client</span>you run <code>curl -X POST localhost:8080/movies -d '{…}'</code></div><p>curl has to turn "localhost" into an IP address before it can connect.</p></li>
+      <li><div class="sh"><span class="who">client</span>DNS lookup: <code>localhost</code> → <code>127.0.0.1</code></div><p>For a real site, the OS asks a DNS server (e.g. bookmyshow.com → 13.x.x.x). The answer is cached for a while.</p></li>
+      <li><div class="sh"><span class="who">client ↔ OS</span>TCP 3-way handshake with port 8080: SYN → SYN-ACK → ACK</div><p>Now there's a reliable two-way byte pipe. For HTTPS, a TLS handshake follows to agree on encryption keys.</p></li>
+      <li><div class="sh"><span class="who">client</span>sends the request as text: request line, headers, blank line, JSON body</div><p>curl adds <code>Host</code>, <code>Content-Type</code> and <code>Content-Length</code> for you.</p></li>
+      <li class="ph">Inside Tomcat</li>
+      <li><div class="sh"><span class="who">Tomcat</span>the Acceptor thread accepts the new connection</div><p>The OS kept it in a waiting queue until Tomcat called <code>accept()</code>. The connection is registered with the Poller.</p></li>
+      <li><div class="sh"><span class="who">Tomcat</span>the Poller notices bytes are ready to read on this connection</div><p>One Poller thread watches thousands of connections, using Java NIO (non-blocking I/O).</p></li>
+      <li><div class="sh"><span class="who">Tomcat</span>hands the connection to a free worker thread, e.g. <code>http-nio-8080-exec-3</code></div><p>If all 200 are busy, the request waits. <b>From here on, this one thread does everything until the response is sent.</b></p></li>
+      <li><div class="sh"><span class="who">Tomcat</span>parses the bytes into an <code>HttpServletRequest</code> object</div><p>Method = POST, URI = /movies, headers become a map. The body isn't read yet: it stays as an input stream until someone needs it.</p></li>
+      <li><div class="sh"><span class="who">Tomcat</span>runs the Filter chain</div><p>Spring Boot registers a few filters by default (e.g. character encoding to UTF-8). Each filter can inspect, change or reject the request, then calls <code>chain.doFilter()</code> to pass it on. Spring Security will add its filters here in Stage 6.</p></li>
+      <li class="ph">Inside Spring MVC</li>
+      <li><div class="sh"><span class="who">Spring</span><code>DispatcherServlet.doDispatch()</code> starts</div><p>The front controller. Every request in the app comes through this one method.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>asks the HandlerMapping: "who handles POST /movies?"</div><p>It looks up the routing table built at startup → <code>MovieController.create(MovieRequest)</code>. No match → 404. Path matches but method doesn't → 405.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>runs interceptors' <code>preHandle()</code>, if any</div><p>BMS has none yet. These are good for timing or logging every request.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>the HandlerAdapter prepares each method argument</div><p><code>create</code> has one parameter, <code>@Valid @RequestBody MovieRequest</code>. The matching argument resolver is the one for <code>@RequestBody</code>.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>checks <code>Content-Type: application/json</code> and picks the Jackson message converter</div><p>No converter for this content type → 415 Unsupported Media Type.</p></li>
+      <li><div class="sh"><span class="who">Jackson</span>reads the body stream and calls the <code>MovieRequest</code> constructor</div><p>It matches JSON keys to record fields, ignores unknown ones (like an <code>"id"</code>), and converts <code>166</code> to <code>Integer</code>. Broken JSON → <code>HttpMessageNotReadableException</code> → 400.</p></li>
+      <li><div class="sh"><span class="who">Validator</span><code>@Valid</code> → Hibernate Validator checks <code>@NotBlank</code>, <code>@Size</code>, <code>@Positive</code>…</div><p>It collects every failure. Any failure → <code>MethodArgumentNotValidException</code> → your <code>GlobalExceptionHandler</code> → 400 with the list of errors. Your controller method never runs.</p></li>
+      <li class="ph">Inside your code</li>
+      <li><div class="sh"><span class="who me">your code</span>Spring calls <code>MovieController.create(request)</code> (through reflection)</div><p>The controller just passes the request to the service.</p></li>
+      <li><div class="sh"><span class="who me">your code</span><code>movieService.create(request)</code> is actually called on the <b>proxy</b></div><p>The proxy sees <code>@Transactional</code>, takes a connection from HikariCP and starts a transaction (<code>BEGIN</code>).</p></li>
+      <li><div class="sh"><span class="who me">your code</span>the real service builds <code>new Movie(title, language, duration, genre)</code></div><p>The entity's id is still null. The database will assign it.</p></li>
+      <li><div class="sh"><span class="who">Hibernate</span><code>movieRepository.save(movie)</code> → <code>INSERT INTO movies (…) VALUES (?, ?, ?, ?)</code></div><p>The values are sent separately from the SQL text (bind parameters), which prevents SQL injection.</p></li>
+      <li><div class="sh"><span class="who db">Postgres</span>inserts the row, assigns <code>id = 7</code>, returns it</div><p>Hibernate copies 7 into the <code>movie</code> object.</p></li>
+      <li><div class="sh"><span class="who me">your code</span><code>MovieResponse.from(movie)</code> builds the DTO and the service returns</div><p>On the way out, the proxy commits the transaction (<code>COMMIT</code>) and gives the connection back to the pool.</p></li>
+      <li><div class="sh"><span class="who me">your code</span>the controller returns <code>ResponseEntity.created("/movies/7").body(response)</code></div><p>That sets status 201 and the <code>Location</code> header.</p></li>
+      <li class="ph">Writing the response</li>
+      <li><div class="sh"><span class="who">Spring</span>reads the <code>Accept</code> header and picks a converter for the body (content negotiation)</div><p>JSON is the default. Asking for <code>Accept: application/xml</code> with no XML converter → 406.</p></li>
+      <li><div class="sh"><span class="who">Jackson</span>calls <code>id()</code>, <code>title()</code>… on the record and writes JSON text into the response</div><p><code>Content-Type: application/json</code> is set automatically.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>runs interceptors' <code>postHandle</code>/<code>afterCompletion</code>, then filters finish on the way back out</div></li>
+      <li><div class="sh"><span class="who">Tomcat</span>sends the status line, headers and body as bytes over TCP</div><p>The worker thread goes back to the pool for the next request.</p></li>
+      <li><div class="sh"><span class="who">client</span>curl prints <code>201</code> and the JSON</div><p>The TCP connection stays open (keep-alive), so the next request can reuse it without another handshake.</p></li>
+    </ol>
+  </figure>
+
+  <h3>Step by step: when something goes wrong (the error path)</h3>
+  <figure>
+    <ol class="story">
+      <li><div class="sh"><span class="who me">your code</span>e.g. <code>movieRepository.findById(99)</code> is empty → <code>throw new MovieNotFoundException(99)</code></div></li>
+      <li><div class="sh"><span class="who">Spring</span>the transaction proxy sees an unchecked exception → <code>ROLLBACK</code></div><p>Nothing half-done is saved.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>the exception travels up past the controller back to DispatcherServlet</div><p>Your code didn't catch it, and that's on purpose.</p></li>
+      <li><div class="sh"><span class="who">Spring</span>DispatcherServlet asks its HandlerExceptionResolvers: "who handles this?"</div><p>One of them looks for <code>@ExceptionHandler</code> methods in <code>@RestControllerAdvice</code> classes.</p></li>
+      <li><div class="sh"><span class="who me">your code</span><code>GlobalExceptionHandler</code> matches <code>NotFoundException</code> (the parent class) → returns <code>ErrorResponse(404, "Movie not found with id 99")</code></div></li>
+      <li><div class="sh"><span class="who">Jackson → Tomcat</span>writes <code>404</code> with the JSON error body</div><p>Without a handler, Spring Boot falls back to its default <code>/error</code> response, which looks generic.</p></li>
+    </ol>
+  </figure>
+
+  <h3>What an HTTP request actually looks like</h3>
+  <figure>
+    <div class="raw">
+      <div class="c k">POST /movies HTTP/1.1</div><div class="l">request line: method, path, version</div>
+      <div class="c">Host: localhost:8080</div><div class="l">which site (required)</div>
+      <div class="c">Content-Type: application/json</div><div class="l">format of the body</div>
+      <div class="c">Content-Length: 83</div><div class="l">where the body ends</div>
+      <div class="c">Accept: application/json</div><div class="l">format I want back</div>
+      <div class="c">&nbsp;</div><div class="l">blank line: headers are over</div>
+      <div class="c">{"title":"Dune","language":"English",…}</div><div class="l">body</div>
+    </div>
+    <div class="raw" style="margin-top:14px">
+      <div class="c k">HTTP/1.1 201 Created</div><div class="l">status line</div>
+      <div class="c">Location: /movies/7</div><div class="l">where the new movie lives</div>
+      <div class="c">Content-Type: application/json</div><div class="l">format of the body</div>
+      <div class="c">&nbsp;</div><div class="l">blank line</div>
+      <div class="c">{"id":7,"title":"Dune",…}</div><div class="l">body</div>
+    </div>
+    <figcaption>HTTP/1.1 is plain text sent over a TCP connection. <code>curl -v</code> shows these exact lines. HTTP/2 and HTTP/3 send binary instead, but the meaning is the same.</figcaption>
+  </figure>
+
+  <h3>Tomcat's thread pool, and what happens when it fills up</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 240" role="img" aria-label="Requests wait in a queue, then take one of 200 worker threads; while a slow database or API holds threads, the pool fills and new requests wait or are refused.">
+      <text class="s" x="10" y="112">requests</text>
+      <line class="ln" x1="10" y1="122" x2="88" y2="122" marker-end="url(#ar)"/>
+      <rect class="b" x="92" y="88" width="96" height="68" rx="8"/>
+      <text class="t" x="140" y="114" text-anchor="middle">queue</text>
+      <text class="s" x="140" y="132" text-anchor="middle">waits when</text>
+      <text class="s" x="140" y="146" text-anchor="middle">all are busy</text>
+      <text class="no" x="140" y="186" text-anchor="middle">queue full →</text>
+      <text class="no" x="140" y="202" text-anchor="middle">refused / timeout</text>
+      <line class="ln" x1="188" y1="122" x2="206" y2="122" marker-end="url(#ar)"/>
+      <rect class="g" x="210" y="20" width="252" height="200" rx="10"/>
+      <text class="t" x="224" y="42">worker pool: up to 200 threads</text>
+      <g id="sq"></g>
+      <line class="la" x1="462" y1="122" x2="496" y2="122" marker-end="url(#aa)"/>
+      <rect class="h" x="500" y="92" width="130" height="60" rx="8"/>
+      <text class="t" x="565" y="117" text-anchor="middle">slow DB / API</text>
+      <text class="s" x="565" y="135" text-anchor="middle">each call waits 5 s</text>
+    </svg>
+    <figcaption>Orange squares are threads stuck waiting. When one dependency gets slow, every thread ends up waiting on it, and the whole API stops answering. This is <b>thread starvation</b>. Java 21+ virtual threads make waiting cheap, but then the database connection pool (10 connections) becomes the limit.</figcaption>
+  </figure>
+
+  <h3>How Spring picks a status code before your code runs</h3>
+  <figure>
+    <div class="vs">
+      <div class="vrow"><div class="st">Does any mapping match the path?</div><div class="out">no → 404</div></div>
+      <div class="down">↓ yes</div>
+      <div class="vrow"><div class="st">Does the HTTP method match too?</div><div class="out">no → 405</div></div>
+      <div class="down">↓ yes</div>
+      <div class="vrow"><div class="st">Is the body's Content-Type supported?</div><div class="out">no → 415</div></div>
+      <div class="down">↓ yes</div>
+      <div class="vrow"><div class="st">Is the body valid JSON?</div><div class="out">no → 400</div></div>
+      <div class="down">↓ yes</div>
+      <div class="vrow"><div class="st">Does <code>@Valid</code> pass?</div><div class="out">no → 400</div></div>
+      <div class="down">↓ yes</div>
+      <div class="vrow end"><div class="st">Your controller method runs</div><div></div></div>
+    </div>
+    <figcaption>That's why <code>PUT /movies/99</code> with an invalid body returns 400, not 404: validation fails before your code ever looks for movie 99.</figcaption>
+  </figure>
+
+  <h3>Where cross-cutting code can sit</h3>
+  <figure>
+    <div class="nest">
+      <b>Filter</b><span>Servlet level, before Spring routes: security, CORS, compression</span>
+      <div class="nest">
+        <b>DispatcherServlet</b><span>routing, JSON conversion, error handling</span>
+        <div class="nest">
+          <b>Interceptor</b><span>around the controller call: request logging, timing</span>
+          <div class="nest h">
+            <b>Controller → AOP proxy → Service</b><span>the proxy adds transactions and caching around service methods (Lesson 17)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption>A request passes through each layer from the outside in, then back out the same way.</figcaption>
+  </figure>
+
+  <h3>Jackson converts in both directions</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 170" role="img" aria-label="Jackson reads JSON into a MovieRequest record by calling its constructor, and writes a MovieResponse record to JSON by calling its accessor methods.">
+      <rect class="b" x="10" y="25" width="250" height="120" rx="10"/>
+      <text class="t" x="24" y="48">JSON text</text>
+      <text class="m" x="24" y="74">{"title": "Dune",</text>
+      <text class="m" x="24" y="92"> "language": "English",</text>
+      <text class="m" x="24" y="110"> "durationMinutes": 166,</text>
+      <text class="m" x="24" y="128"> "genre": "Sci-Fi"}</text>
+      <rect class="h" x="380" y="25" width="250" height="120" rx="10"/>
+      <text class="t" x="394" y="48">Java record</text>
+      <text class="m" x="394" y="74">MovieRequest(</text>
+      <text class="m" x="406" y="92">title, language,</text>
+      <text class="m" x="406" y="110">durationMinutes, genre)</text>
+      <line class="ln" x1="262" y1="62" x2="376" y2="62" marker-end="url(#ar)"/>
+      <text class="s" x="320" y="54" text-anchor="middle">read: calls constructor</text>
+      <line class="ln" x1="376" y1="112" x2="264" y2="112" marker-end="url(#ar)"/>
+      <text class="s" x="320" y="130" text-anchor="middle">write: calls title(), id()…</text>
+    </svg>
+    <figcaption>Spring Boot sets Jackson to <b>ignore unknown fields</b> and to write dates as ISO text. Don't return JPA entities directly: lazy relationships throw errors and internal fields leak out.</figcaption>
+  </figure>
+
+  <div class="rem"><b>Remember</b><ul>
+    <li>A request is: request line, headers, a blank line, then the body.</li>
+    <li>Tomcat uses one thread per request, about 200 at once. A slow dependency can use all of them.</li>
+    <li>DispatcherServlet is the front door. HandlerMapping is the routing table, built at startup.</li>
+  </ul></div>
+
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>Write a raw <code>GET /movies/7</code>. Why doesn't it need Content-Length?</summary><p><code>GET /movies/7 HTTP/1.1</code>, <code>Host: localhost:8080</code>, <code>Accept: application/json</code>, then a blank line. Content-Length marks where the body ends, and a GET normally has no body.</p></details>
+    <details><summary>200 threads, each request waits 2 s. Max requests per second?</summary><p>About 200 ÷ 2 = 100 per second. Beyond that, requests wait in the queue, then time out or get refused.</p></details>
+    <details><summary>404 vs 405?</summary><p>404: no mapping matches the path. 405: the path matches, but not with this HTTP method.</p></details>
+    <details><summary><code>@Controller</code> vs <code>@RestController</code>?</summary><p><code>@RestController</code> = <code>@Controller</code> + <code>@ResponseBody</code>. The return value is written into the response body as JSON, instead of being treated as the name of a page.</p></details>
+    <details><summary>With virtual threads, what's the next bottleneck in BMS?</summary><p>The database connection pool. HikariCP has 10 connections by default, so only 10 queries can run at once.</p></details>
+  </div>
+
+  <div class="gls"><h3>Keywords and full forms</h3>
+    <input class="glf" type="search" id="glf-3" placeholder="Filter keywords…" aria-label="Filter Lesson 3 keywords">
+    <div class="gl">
+      <div><b>HTTP</b><i>HyperText Transfer Protocol</i><p>The request/response language of the web.</p></div>
+      <div><b>HTTPS</b><i>HTTP Secure</i><p>HTTP inside an encrypted TLS connection.</p></div>
+      <div><b>TCP</b><i>Transmission Control Protocol</i><p>A reliable, ordered byte stream between two machines. HTTP/1.1 and HTTP/2 run on it.</p></div>
+      <div><b>UDP</b><i>User Datagram Protocol</i><p>Fast, unreliable packets. HTTP/3 builds reliability on top of it (QUIC).</p></div>
+      <div><b>IP</b><i>Internet Protocol</i><p>Addresses machines and routes packets. <code>127.0.0.1</code> = this machine (loopback).</p></div>
+      <div><b>Port</b><i></i><p>A number that picks which program on a machine gets the traffic. Tomcat listens on 8080.</p></div>
+      <div><b>DNS</b><i>Domain Name System</i><p>Turns names like <code>bookmyshow.com</code> into IP addresses.</p></div>
+      <div><b>3-way handshake</b><i>SYN · SYN-ACK · ACK</i><p>How a TCP connection opens.</p></div>
+      <div><b>TLS</b><i>Transport Layer Security (formerly SSL)</i><p>Encrypts the connection and proves the server's identity with a certificate.</p></div>
+      <div><b>QUIC</b><i>originally "Quick UDP Internet Connections"</i><p>The transport under HTTP/3: encryption and multiple streams over UDP.</p></div>
+      <div><b>HTTP/1.1 · /2 · /3</b><i></i><p>Text, one request at a time per connection · binary frames, many in parallel · HTTP/2's model over QUIC.</p></div>
+      <div><b>Request line</b><i></i><p>The first line: method, path, version. <code>POST /movies HTTP/1.1</code></p></div>
+      <div><b>Method / verb</b><i>GET · POST · PUT · PATCH · DELETE</i><p>What to do: read, create, replace, partly update, remove.</p></div>
+      <div><b>URL / URI</b><i>Uniform Resource Locator / Identifier</i><p>The address of a resource: scheme, host, port, path, query.</p></div>
+      <div><b>Path / query string</b><i></i><p><code>/movies/7</code> identifies which resource. <code>?city=Delhi</code> filters or sets options.</p></div>
+      <div><b>Header</b><i></i><p>A <code>Name: value</code> line of metadata about the request or response.</p></div>
+      <div><b>Body / payload</b><i></i><p>The data after the blank line, e.g. the JSON.</p></div>
+      <div><b>Status code</b><i>1xx–5xx</i><p>2xx success, 3xx redirect, 4xx client's fault, 5xx server's fault.</p></div>
+      <div><b>Content-Type</b><i>a MIME / media type</i><p>Format of the body, e.g. <code>application/json</code>.</p></div>
+      <div><b>MIME type</b><i>Multipurpose Internet Mail Extensions</i><p>The <code>type/subtype</code> naming for formats, first used in email.</p></div>
+      <div><b>Accept</b><i>header</i><p>The formats the client wants back.</p></div>
+      <div><b>Content-Length / chunked</b><i></i><p>Body size in bytes, or "sent in pieces, a zero-size piece ends it".</p></div>
+      <div><b>Host</b><i>header</i><p>Which website on this IP the request is for. Required in HTTP/1.1.</p></div>
+      <div><b>Keep-alive</b><i>persistent connection</i><p>Reusing one TCP connection for several requests.</p></div>
+      <div><b>Cookie / Set-Cookie</b><i></i><p>The server stores a small value in the browser, and the browser sends it back on every request.</p></div>
+      <div><b>Stateless</b><i></i><p>Each request carries everything needed. The server doesn't remember earlier requests.</p></div>
+      <div><b>CORS</b><i>Cross-Origin Resource Sharing</i><p>Browser rules for when a page on one site may call an API on another.</p></div>
+      <div><b>REST</b><i>REpresentational State Transfer</i><p>An API style: resources at URLs, standard methods, standard status codes.</p></div>
+      <div><b>API</b><i>Application Programming Interface</i><p>The contract other programs use to talk to yours.</p></div>
+      <div><b>JSON</b><i>JavaScript Object Notation</i><p>A text format for data: objects <code>{}</code>, arrays <code>[]</code>, strings, numbers, true/false, null.</p></div>
+      <div><b>curl</b><i>"client URL"</i><p>A command-line HTTP client. <code>-v</code> shows the raw request and response.</p></div>
+      <div><b>Servlet</b><i></i><p>A Java class that handles HTTP requests via the Servlet API (<code>service(request, response)</code>).</p></div>
+      <div><b>Jakarta EE</b><i>formerly Java EE / J2EE (Enterprise Edition)</i><p>The standard APIs for servlets, persistence (JPA), validation… Packages were renamed <code>javax.*</code> → <code>jakarta.*</code>.</p></div>
+      <div><b>Servlet container</b><i>also "web server"</i><p>Handles sockets, HTTP parsing and threads, then calls servlets: Tomcat, Jetty, Undertow.</p></div>
+      <div><b>Tomcat</b><i>Apache Tomcat</i><p>The default embedded servlet container in Spring Boot.</p></div>
+      <div><b>Embedded server</b><i></i><p>A server that runs inside your app's jar, instead of your app being deployed into it.</p></div>
+      <div><b>Connector</b><i></i><p>Tomcat's part that listens on a port and speaks a protocol (HTTP/1.1, NIO).</p></div>
+      <div><b>NIO</b><i>Non-blocking I/O (New I/O)</i><p>Java APIs that let one thread watch many connections at once.</p></div>
+      <div><b>Acceptor / Poller</b><i>Tomcat threads</i><p>Acceptor takes new connections. Poller notices which connections have data to read.</p></div>
+      <div><b>Worker thread</b><i>http-nio-8080-exec-N</i><p>Runs one request at a time from start to finish.</p></div>
+      <div><b>Thread pool</b><i></i><p>A fixed set of reusable threads (Tomcat: 200 max). Threads are expensive to create.</p></div>
+      <div><b>Thread starvation</b><i></i><p>All threads are stuck waiting (e.g. on a slow API), so new work can't run.</p></div>
+      <div><b>Virtual threads</b><i>Project Loom, Java 21+</i><p>Very cheap JVM-managed threads. Blocking costs almost nothing, so you can have millions.</p></div>
+      <div><b>Reactive / WebFlux</b><i></i><p>Spring's non-blocking web stack on Netty: a few event-loop threads, code written as async pipelines.</p></div>
+      <div><b>Netty / event loop</b><i></i><p>Netty is an async network library. An event loop is a thread that reacts to I/O events and must never block.</p></div>
+      <div><b>Filter / FilterChain</b><i>Servlet API</i><p>Code that runs before and after the servlet for every request: security, CORS, encoding.</p></div>
+      <div><b>DispatcherServlet</b><i></i><p>Spring MVC's single servlet. It routes every request to the right controller method.</p></div>
+      <div><b>Front controller</b><i>design pattern</i><p>One entry point receives every request and delegates to handlers.</p></div>
+      <div><b>HandlerMapping</b><i>RequestMappingHandlerMapping</i><p>The routing table (method + path → controller method), built at startup.</p></div>
+      <div><b>Handler / HandlerAdapter</b><i></i><p>The chosen controller method, and the component that knows how to call it.</p></div>
+      <div><b>HandlerInterceptor</b><i>preHandle · postHandle · afterCompletion</i><p>Spring MVC hooks around a controller call.</p></div>
+      <div><b>Argument resolver</b><i>HandlerMethodArgumentResolver</i><p>Fills one controller parameter, e.g. from the path, query, body or headers.</p></div>
+      <div><b>HttpMessageConverter</b><i></i><p>Converts a body to and from Java objects. The Jackson converter handles JSON.</p></div>
+      <div><b>Content negotiation</b><i></i><p>Choosing the response format from <code>Accept</code> and what converters exist.</p></div>
+      <div><b>@RequestMapping / @GetMapping…</b><i></i><p>Map a URL and method to a controller method. @GetMapping = @RequestMapping(method = GET).</p></div>
+      <div><b>@PathVariable</b><i></i><p>Takes a value from the path: <code>/movies/{id}</code>.</p></div>
+      <div><b>@RequestParam</b><i></i><p>Takes a value from the query string: <code>?page=2</code>.</p></div>
+      <div><b>@RequestBody</b><i></i><p>Builds a parameter from the body using a message converter.</p></div>
+      <div><b>@ResponseBody</b><i></i><p>Writes the return value into the response body instead of rendering a page.</p></div>
+      <div><b>ResponseEntity</b><i></i><p>A return type that lets you set the status, headers and body together.</p></div>
+      <div><b>@Valid</b><i>Jakarta Bean Validation</i><p>"Validate this argument using its annotations" (<code>@NotBlank</code>, <code>@Size</code>…).</p></div>
+      <div><b>Hibernate Validator</b><i></i><p>The implementation of Bean Validation that Spring Boot uses. Unrelated to Hibernate ORM, apart from the name.</p></div>
+      <div><b>MethodArgumentNotValidException</b><i></i><p>Thrown when <code>@Valid</code> fails on a <code>@RequestBody</code>. You map it to 400.</p></div>
+      <div><b>HttpMessageNotReadableException</b><i></i><p>Thrown when the body can't be parsed (broken JSON, wrong types). You map it to 400.</p></div>
+      <div><b>HandlerExceptionResolver</b><i></i><p>Turns an uncaught exception into a response. One of them calls your @ExceptionHandler methods.</p></div>
+      <div><b>@RestControllerAdvice</b><i>@ControllerAdvice + @ResponseBody</i><p>A class whose @ExceptionHandler methods apply to every controller.</p></div>
+      <div><b>Jackson / ObjectMapper</b><i></i><p>The JSON library and its main class, which converts between JSON and Java.</p></div>
+      <div><b>Serialization / deserialization</b><i></i><p>Object → text (writing JSON) / text → object (reading JSON).</p></div>
+      <div><b>ISO 8601</b><i>International Organization for Standardization date format</i><p><code>2026-12-30T18:30:00</code>. How Spring Boot writes dates by default.</p></div>
+      <div><b>Reflection</b><i></i><p>Code that inspects and calls classes and methods at runtime. How Spring calls your controller.</p></div>
+      <div><b>AOP</b><i>Aspect-Oriented Programming</i><p>Adds behaviour (transactions, logging) around methods without editing them, via proxies.</p></div>
+      <div><b>Actuator</b><i>Spring Boot Actuator</i><p>Ready-made endpoints for health, metrics and info: <code>/actuator/health</code>.</p></div>
+      <div><b>Load balancer</b><i></i><p>Spreads traffic over several app instances and uses health checks to skip broken ones.</p></div>
+      <div><b>HikariCP</b><i>connection pool</i><p>Keeps a set of open database connections (default 10) to reuse, since opening one is slow.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LESSON 4 ===================== -->
+<section class="lesson" id="lesson-4">
+  <h2>Architecture</h2>
+  <p class="big">Give each part of the code one job. Then a change in one place doesn't ripple through everything else.</p>
+  <p class="topics">layered architecture · separation of concerns · DTO vs entity · mass assignment · parameter object</p>
+
+  <h3>Three layers, calls only go down</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 330" role="img" aria-label="Browser or curl calls the Controller, which calls the Service, which calls the Repository, which talks to Postgres. A future AI agent calls the same Service directly and gets the same rules.">
+      <rect class="b" x="60" y="10" width="190" height="36" rx="8"/><text x="155" y="33" text-anchor="middle">curl / mobile app</text>
+      <rect class="b d" x="400" y="10" width="190" height="36" rx="8"/><text x="495" y="33" text-anchor="middle">AI agent (Stage 9)</text>
+      <rect class="b" x="60" y="80" width="190" height="54" rx="8"/><text class="t" x="155" y="103" text-anchor="middle">Controller</text><text class="s" x="155" y="122" text-anchor="middle">HTTP in, HTTP out</text>
+      <text class="s" x="268" y="100">reads URL and body,</text><text class="s" x="268" y="116">picks the status code</text>
+      <rect class="h" x="60" y="166" width="530" height="54" rx="8"/><text class="t" x="325" y="189" text-anchor="middle">Service</text><text class="s" x="325" y="208" text-anchor="middle">business rules: "a show can't overlap another on the same screen"</text>
+      <rect class="b" x="60" y="252" width="530" height="40" rx="8"/><text class="t" x="325" y="277" text-anchor="middle">Repository: save, find, delete</text>
+      <text class="s" x="325" y="322" text-anchor="middle">Postgres</text>
+      <line class="ln" x1="155" y1="46" x2="155" y2="76" marker-end="url(#ar)"/>
+      <line class="ln" x1="155" y1="134" x2="155" y2="162" marker-end="url(#ar)"/>
+      <line class="la" x1="495" y1="46" x2="495" y2="162" marker-end="url(#aa)"/>
+      <text class="s" x="505" y="110">same rules,</text><text class="s" x="505" y="126">no HTTP</text>
+      <line class="ln" x1="325" y1="220" x2="325" y2="248" marker-end="url(#ar)"/>
+      <line class="ln" x1="325" y1="292" x2="325" y2="306" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>Business rules live in the service, so every entry point gets them: the REST API today, the AI agent later, a batch job someday. Nothing calls upward, and the service never touches HTTP.</figcaption>
+  </figure>
+
+  <div class="two">
+    <div><h4>Controller</h4><ul class="ck"><li><span class="y">✓</span> read path, query, body</li><li><span class="y">✓</span> choose 201 / 204 / Location</li><li><span class="n">✗</span> business rules</li><li><span class="n">✗</span> SQL or storage</li></ul></div>
+    <div class="h"><h4>Service</h4><ul class="ck"><li><span class="y">✓</span> rules, checks, transactions</li><li><span class="y">✓</span> throws "not found" or "conflict"</li><li><span class="n">✗</span> HttpServletRequest, status codes</li><li><span class="n">✗</span> SQL strings</li></ul></div>
+    <div><h4>Repository</h4><ul class="ck"><li><span class="y">✓</span> save, find, delete</li><li><span class="y">✓</span> queries</li><li><span class="n">✗</span> deciding whether something is allowed</li></ul></div>
+  </div>
+
+  <h3>Separation of concerns: what Stage 3 had to change</h3>
+  <p class="cap">Moving from an in-memory map to Postgres was a big change, but it touched only one layer.</p>
+  <div class="chg">
+    <div>Controller<small>unchanged</small></div>
+    <div>Service<small>unchanged: it only knows the <code>MovieRepository</code> interface</small></div>
+    <div class="h">Repository<small>InMemoryMovieRepository → Spring Data JPA</small></div>
+  </div>
+  <p class="cap">That's the test of good separation: <b>each layer has one reason to change</b>. A new URL changes the controller, a new rule changes the service, a new database changes the repository.</p>
+
+  <h3>DTO vs entity: two shapes for the same movie</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 230" role="img" aria-label="Incoming JSON becomes a MovieRequest with no id; the service builds the Movie entity, which has an id and may gain internal fields; MovieResponse.from picks what to show; that becomes outgoing JSON.">
+      <rect class="b" x="10" y="20" width="160" height="80" rx="8"/><text class="t" x="24" y="42">JSON in</text><text class="s" x="24" y="62">title, language,</text><text class="s" x="24" y="78">duration, genre</text>
+      <rect class="b" x="220" y="20" width="170" height="80" rx="8"/><text class="t" x="234" y="42">MovieRequest</text><text class="s" x="234" y="62">the API's input shape</text><text class="no" x="234" y="84">no id field</text>
+      <rect class="h" x="440" y="20" width="190" height="190" rx="10"/>
+      <text class="t" x="454" y="42">Movie (entity)</text>
+      <text class="s" x="454" y="60">how it's stored</text>
+      <text class="m" x="454" y="84">id</text><text class="m" x="454" y="102">title</text><text class="m" x="454" y="120">language</text><text class="m" x="454" y="138">durationMinutes</text><text class="m" x="454" y="156">genre</text>
+      <text class="s" x="454" y="182">later: internal flags,</text><text class="s" x="454" y="198">links to bookings…</text>
+      <rect class="b" x="220" y="130" width="170" height="80" rx="8"/><text class="t" x="234" y="152">MovieResponse</text><text class="s" x="234" y="172">the API's output shape</text><text class="s" x="234" y="190">picks fields to show</text>
+      <rect class="b" x="10" y="130" width="160" height="80" rx="8"/><text class="t" x="24" y="152">JSON out</text><text class="s" x="24" y="172">id, title, language,</text><text class="s" x="24" y="188">duration, genre</text>
+      <line class="ln" x1="170" y1="60" x2="216" y2="60" marker-end="url(#ar)"/>
+      <line class="ln" x1="390" y1="60" x2="436" y2="60" marker-end="url(#ar)"/>
+      <text class="s" x="413" y="52" text-anchor="middle">service</text>
+      <line class="ln" x1="440" y1="170" x2="394" y2="170" marker-end="url(#ar)"/>
+      <text class="s" x="417" y="162" text-anchor="middle">from()</text>
+      <line class="ln" x1="220" y1="170" x2="174" y2="170" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>The <b>DTO</b> is the contract with clients. The <b>entity</b> is the database's shape. Keeping them apart means the table can change without breaking the API, and clients only ever send what you allow.</figcaption>
+  </figure>
+
+  <h3>Mass assignment: why the request DTO has no id</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 240" role="img" aria-label="An attacker sends JSON with extra fields id, role and price. Bound straight to an entity, those fields are saved. Bound to a DTO that lacks them, they are silently dropped.">
+      <rect class="b" x="10" y="54" width="210" height="130" rx="10"/>
+      <text class="t" x="24" y="78">attacker sends</text>
+      <text class="m" x="24" y="104">{"title": "Dune",</text>
+      <text class="m bad" x="24" y="122" style="fill:var(--bad)"> "id": 50,</text>
+      <text class="m" x="24" y="140" style="fill:var(--bad)"> "role": "ADMIN",</text>
+      <text class="m" x="24" y="158" style="fill:var(--bad)"> "price": 1}</text>
+      <rect class="g" x="300" y="14" width="330" height="86" rx="10" style="stroke:var(--bad)"/>
+      <text class="t" x="316" y="40">@RequestBody User / Movie entity</text>
+      <text class="no" x="316" y="64">✗ id, role and price get saved</text>
+      <text class="s" x="316" y="84">the client just made itself an admin</text>
+      <rect class="g" x="300" y="140" width="330" height="86" rx="10" style="stroke:var(--good)"/>
+      <text class="t" x="316" y="166">@RequestBody MovieRequest (DTO)</text>
+      <text class="ok" x="316" y="190">✓ only the 4 allowed fields exist</text>
+      <text class="s" x="316" y="210">extra fields are silently dropped</text>
+      <line class="ln" x1="220" y1="100" x2="296" y2="60" marker-end="url(#ar)"/>
+      <line class="ln" x1="220" y1="140" x2="296" y2="182" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>This is a real, common bug, also called "over-posting". In 2012 a researcher exploited it in a Rails app to add his own key to GitHub's Rails organisation. The fix: accept only a DTO that has exactly the fields a client is allowed to set.</figcaption>
+  </figure>
+
+  <h3>Parameter object: when a method has too many arguments</h3>
+  <div class="two">
+    <div>
+      <h4>Before (BMS today)</h4>
+      <pre>findClash(screen.getId(), start, end,
+          null, null, 0);</pre>
+      <ul class="ck">
+        <li><span class="n">✗</span> what do <code>null, null, 0</code> mean?</li>
+        <li><span class="n">✗</span> two <code>Long</code>s side by side swap silently and still compile</li>
+        <li><span class="n">✗</span> adding a 7th argument changes every caller</li>
+      </ul>
+    </div>
+    <div class="h">
+      <h4>After</h4>
+      <pre>record ClashQuery(Long screenId,
+    LocalDateTime start, LocalDateTime end,
+    Long ignoreShowId, Long movieId,
+    int newDuration) {
+  static ClashQuery forNewShow(
+      Long screenId, LocalDateTime s,
+      LocalDateTime e) { … }
+}
+findClash(ClashQuery.forNewShow(id, start, end));</pre>
+      <ul class="ck">
+        <li><span class="y">✓</span> named factory says what the call is for</li>
+        <li><span class="y">✓</span> new fields don't break callers</li>
+      </ul>
+    </div>
+  </div>
+  <p class="cap">The same risk exists in <code>new Movie(title, language, duration, genre)</code>: <code>language</code> and <code>genre</code> are both Strings, so swapping them compiles fine and quietly stores wrong data. A rule of thumb: once a method has 4+ parameters, or 2+ of the same type next to each other, bundle them.</p>
+
+  <h3>Folders: by layer (BMS now) or by feature</h3>
+  <div class="two">
+    <div><h4>By layer</h4><pre>controller/  MovieController, ShowController
+service/     MovieService, ShowService
+repository/  MovieRepository, ShowRepository
+dto/  entity/  exception/</pre><p class="cap">Easy to learn. Fine for small apps.</p></div>
+    <div><h4>By feature</h4><pre>movie/  MovieController, MovieService,
+        MovieRepository, Movie, dtos
+show/   ShowController, ShowService, …
+booking/ …</pre><p class="cap">Everything for one feature in one place. Scales better in big codebases.</p></div>
+  </div>
+
+  <h3>Step by step: how the data changes shape at each layer (POST /movies)</h3>
+  <figure>
+    <ol class="story">
+      <li class="ph">Controller layer: speaks HTTP</li>
+      <li><div class="sh"><span class="who">client</span>sends JSON text, possibly with extra fields</div><pre>{"title":"Dune","language":"English","durationMinutes":166,"genre":"Sci-Fi","id":50}</pre></li>
+      <li><div class="sh"><span class="who">Jackson</span>turns it into a <code>MovieRequest</code> record (a DTO)</div><p>The extra <code>"id":50</code> has nowhere to go and is dropped. That's mass assignment blocked by design.</p><pre>MovieRequest[title=Dune, language=English, durationMinutes=166, genre=Sci-Fi]</pre></li>
+      <li><div class="sh"><span class="who">Validator</span>checks the DTO's annotations</div><p>Shape rules ("title not blank, at most 200 characters") belong on the DTO, because they're about the input format.</p></li>
+      <li><div class="sh"><span class="who me">MovieController</span>passes the DTO to the service</div><p>It doesn't look inside. Its job is only HTTP: read the input, choose the status code.</p></li>
+      <li class="ph">Service layer: business rules</li>
+      <li><div class="sh"><span class="who me">MovieService</span>applies the business rules, then converts the DTO into an entity</div><pre>new Movie("Dune", "English", 166, "Sci-Fi")   // id = null</pre><p>Business rules ("a movie can't get longer if that makes its shows clash") live here, because they need data from the database and apply no matter who calls.</p></li>
+      <li class="ph">Repository layer: storage</li>
+      <li><div class="sh"><span class="who">MovieRepository</span><code>save(movie)</code> → Hibernate writes the SQL</div><pre>INSERT INTO movies (title, language, duration_minutes, genre) VALUES (?, ?, ?, ?)</pre></li>
+      <li><div class="sh"><span class="who db">Postgres</span>stores the row and returns <code>id = 7</code></div><p>The entity now has <code>id = 7</code>. It's the storage shape and may later carry fields clients never see.</p></li>
+      <li class="ph">Back up the layers</li>
+      <li><div class="sh"><span class="who me">MovieService</span><code>MovieResponse.from(movie)</code> → the output DTO</div><p>The response DTO decides exactly which fields leave the server.</p></li>
+      <li><div class="sh"><span class="who me">MovieController</span>wraps it: 201 Created + <code>Location: /movies/7</code></div></li>
+      <li><div class="sh"><span class="who">Jackson</span>writes the JSON</div><pre>{"id":7,"title":"Dune","language":"English","durationMinutes":166,"genre":"Sci-Fi"}</pre></li>
+    </ol>
+    <figcaption>Three shapes for one movie: <b>MovieRequest</b> (what clients may send) → <b>Movie</b> (what's stored) → <b>MovieResponse</b> (what clients may see).</figcaption>
+  </figure>
+
+  <h3>Step by step: a business rule says no (PUT /movies/7 makes it longer → 409)</h3>
+  <figure>
+    <ol class="story">
+      <li><div class="sh"><span class="who">client</span><code>PUT /movies/7</code> with <code>durationMinutes: 200</code> (was 166)</div></li>
+      <li><div class="sh"><span class="who me">MovieController</span>validation passes (200 ≤ 600), so it calls <code>movieService.update(7, request)</code></div><p>The input is well-formed. Whether the change is <i>allowed</i> isn't the controller's question.</p></li>
+      <li><div class="sh"><span class="who me">MovieService</span>loads movie 7 and sees the new length is longer than before</div><p>A shorter movie can't create a clash, so the check runs only when it gets longer.</p></li>
+      <li><div class="sh"><span class="who me">ShowClashChecker</span>for each show of movie 7: would it now overlap the next show on its screen (plus the cleaning gap)?</div><p>The rule lives in one class, used by both <code>ShowService</code> and <code>MovieService</code>, so it can't drift apart.</p></li>
+      <li><div class="sh"><span class="who bad">clash found</span><code>throw new ConflictException("Cannot change length of movie 7 …")</code></div><p>This happens <b>before</b> any setter runs, so nothing has changed. The transaction rolls back anyway.</p></li>
+      <li><div class="sh"><span class="who me">GlobalExceptionHandler</span>maps <code>ConflictException</code> → <code>409 Conflict</code> with the message</div><p>The service never mentions HTTP or 409. Only the advice class turns exceptions into status codes. That's separation of concerns.</p></li>
+    </ol>
+  </figure>
+
+  <div class="rem"><b>Remember</b><ul>
+    <li>Controller = HTTP. Service = rules. Repository = storage. Calls only go down.</li>
+    <li>DTOs are the API contract, entities are the storage shape. Never bind requests straight to an entity.</li>
+    <li>Long argument lists (and same-typed neighbours) → use a parameter object.</li>
+  </ul></div>
+
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>Where does "a show can't overlap another on the same screen" belong: controller, service or repository?</summary><p>The service (in BMS, <code>ShowClashChecker</code>). The controller only handles HTTP, the repository only stores, and other entry points such as the AI agent need the same rule.</p></details>
+    <details><summary>Why does <code>MovieRequest</code> have no id, but <code>MovieResponse</code> does?</summary><p>The server owns ids. If clients could send one, they could overwrite or fake records (mass assignment). The response shows the id the server assigned.</p></details>
+    <details><summary>A signup endpoint takes <code>@RequestBody User</code>, and <code>User</code> has a <code>role</code> field. What can go wrong?</summary><p>An attacker sends <code>"role":"ADMIN"</code> and gets admin rights. Use a <code>SignupRequest</code> DTO with only name, email and password.</p></details>
+    <details><summary>Stage 3 swapped in-memory storage for Postgres. Why did only the repository layer change?</summary><p>The service depends on the <code>MovieRepository</code> interface, not on a specific implementation. DI injects whichever implementation exists.</p></details>
+    <details><summary>When is a separate DTO not worth it?</summary><p>For a tiny prototype or an internal script. DTOs cost an extra class plus mapping code per resource (big teams generate the mapping with MapStruct). For any public API, they're worth it.</p></details>
+  </div>
+
+  <div class="gls"><h3>Keywords and full forms</h3>
+    <input class="glf" type="search" id="glf-4" placeholder="Filter keywords…" aria-label="Filter Lesson 4 keywords">
+    <div class="gl">
+      <div><b>Layered architecture</b><i>also "n-tier"</i><p>Code split into layers (controller → service → repository), where each layer calls only the one below.</p></div>
+      <div><b>Separation of concerns</b><i>SoC</i><p>Each part of the code handles one concern (HTTP, rules, storage), so changes stay local.</p></div>
+      <div><b>Controller</b><i>web / presentation layer</i><p>Turns HTTP into method calls and results back into HTTP.</p></div>
+      <div><b>Service</b><i>business / application layer</i><p>Holds business rules and transaction boundaries. Knows nothing about HTTP.</p></div>
+      <div><b>Repository</b><i>data access / persistence layer</i><p>Saves and loads data. Hides whether it's a map, Postgres or anything else.</p></div>
+      <div><b>DAO</b><i>Data Access Object</i><p>The older name for a repository-like class.</p></div>
+      <div><b>Business logic</b><i>also "domain logic"</i><p>The rules of the real-world problem: "shows can't overlap", "can't delete a movie that has shows".</p></div>
+      <div><b>Entity</b><i>JPA @Entity</i><p>A class mapped to a database table. Its shape follows storage.</p></div>
+      <div><b>DTO</b><i>Data Transfer Object</i><p>A simple object that carries data across a boundary (the API). Its shape follows the contract with clients.</p></div>
+      <div><b>Request / response DTO</b><i></i><p>Separate shapes for input (what clients may set) and output (what they may see).</p></div>
+      <div><b>JPA</b><i>Jakarta Persistence API (formerly Java Persistence API)</i><p>The standard for mapping objects to tables. Hibernate implements it.</p></div>
+      <div><b>Spring Data JPA</b><i></i><p>Generates repository implementations from interfaces, e.g. <code>findById</code> and <code>save</code>.</p></div>
+      <div><b>Mapping / mapper</b><i></i><p>Code that copies data between a DTO and an entity, e.g. <code>MovieResponse.from()</code>.</p></div>
+      <div><b>Static factory method</b><i></i><p>A static method that creates an object, with a name that explains it: <code>from()</code>, <code>of()</code>.</p></div>
+      <div><b>MapStruct</b><i>code-generation library</i><p>Generates DTO ↔ entity mapping code at compile time.</p></div>
+      <div><b>Mass assignment</b><i>also "over-posting" / "auto-binding"</i><p>A client sets fields it shouldn't (id, role, price) because the request was bound straight to an internal object.</p></div>
+      <div><b>Privilege escalation</b><i></i><p>Gaining more rights than you should have, e.g. becoming an admin through mass assignment.</p></div>
+      <div><b>OWASP</b><i>Open Worldwide Application Security Project</i><p>Publishes the well-known lists of common web security risks, including mass assignment.</p></div>
+      <div><b>Parameter object</b><i>refactoring</i><p>Replace a long argument list with one object (often a record) holding those values.</p></div>
+      <div><b>Builder pattern</b><i></i><p>Build an object step by step with named setters: <code>Show.builder().screen(s).start(t).build()</code>.</p></div>
+      <div><b>Code smell</b><i></i><p>A sign the design could be better (long parameter lists, huge classes). Not a bug yet.</p></div>
+      <div><b>Coupling</b><i></i><p>How much one part depends on another's details. Low coupling = easy to change.</p></div>
+      <div><b>Cohesion</b><i></i><p>How closely the code inside one class belongs together. High cohesion = focused classes.</p></div>
+      <div><b>Interface</b><i></i><p>A contract of methods without implementation. Depending on one lets you swap implementations.</p></div>
+      <div><b>Program to an interface</b><i></i><p>Depend on <code>MovieRepository</code>, not on <code>InMemoryMovieRepository</code>.</p></div>
+      <div><b>CRUD</b><i>Create · Read · Update · Delete</i><p>The four basic operations on a resource. POST · GET · PUT/PATCH · DELETE.</p></div>
+      <div><b>409 Conflict</b><i>HTTP status</i><p>The request is valid but clashes with the current state (BMS: overlapping shows, duplicate theatre).</p></div>
+      <div><b>Package by layer / by feature</b><i></i><p>Folders named after layers (controller/, service/) vs after features (movie/, booking/).</p></div>
+      <div><b>Hexagonal architecture</b><i>also "ports and adapters"</i><p>The business core sits in the middle. HTTP, databases and queues plug in as adapters around it.</p></div>
+      <div><b>Clean architecture</b><i></i><p>A similar idea: dependencies point inward, toward the business rules, never outward to frameworks.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LESSON 5 ===================== -->
+<section class="lesson" id="lesson-5">
+  <h2>Modern Java I</h2>
+  <p class="big">Records describe data in one line. Immutable objects can't change after they're built. Optional makes "maybe no value" explicit. Lambdas let you pass a piece of behaviour as an argument.</p>
+  <p class="topics">records · immutability · Optional · lambdas and functional interfaces · method references</p>
+
+  <h3>What one line of <code>record</code> gives you</h3>
+  <div class="two">
+    <div class="h">
+      <h4>You write</h4>
+      <pre>public record MovieResponse(
+    Long id, String title, String language,
+    int durationMinutes, String genre) {}</pre>
+      <p class="cap">The names in brackets are the record's <b>components</b>.</p>
+    </div>
+    <div>
+      <h4>The compiler generates</h4>
+      <ul class="ck">
+        <li><span class="y">✓</span> <code>private final</code> field per component</li>
+        <li><span class="y">✓</span> a <b>canonical constructor</b> taking all 5 values</li>
+        <li><span class="y">✓</span> accessors <code>id()</code>, <code>title()</code>… (no "get" prefix)</li>
+        <li><span class="y">✓</span> <code>equals()</code> and <code>hashCode()</code> that compare every field</li>
+        <li><span class="y">✓</span> <code>toString()</code> → <code>MovieResponse[id=7, title=Dune, …]</code></li>
+        <li><span class="y">✓</span> the class is <code>final</code>, so it can't be subclassed</li>
+      </ul>
+    </div>
+  </div>
+  <p class="cap">Without records, that's about 60 lines of boilerplate in a normal class (or Lombok's <code>@Value</code>).</p>
+
+  <h3>What a record can and can't do</h3>
+  <div class="two">
+    <div><h4>Can</h4><ul class="ck">
+      <li><span class="y">✓</span> implement interfaces</li>
+      <li><span class="y">✓</span> have static methods, e.g. <code>from(Movie)</code></li>
+      <li><span class="y">✓</span> have extra instance methods, e.g. <code>Clash.describe()</code></li>
+      <li><span class="y">✓</span> validate or normalise values in a <b>compact constructor</b></li>
+      <li><span class="y">✓</span> be nested and private (BMS's <code>private record Clash</code>)</li>
+    </ul></div>
+    <div><h4>Can't</h4><ul class="ck">
+      <li><span class="n">✗</span> extend another class</li>
+      <li><span class="n">✗</span> add instance fields beyond its components</li>
+      <li><span class="n">✗</span> have setters: fields are final</li>
+      <li><span class="n">✗</span> be a JPA entity (see below)</li>
+    </ul></div>
+  </div>
+  <figure>
+    <pre>public record SeatRowRequest(String label, List&lt;Integer&gt; seats) {
+    public SeatRowRequest {                       // compact constructor: no parameter list
+        if (label == null || label.isBlank()) throw new IllegalArgumentException("label required");
+        label = label.strip().toUpperCase();      // normalise before the field is set
+        seats = List.copyOf(seats);               // defensive copy → truly immutable
+    }
+}</pre>
+    <figcaption>A compact constructor runs before the fields are assigned. You can check or adjust the parameters, then Java assigns them for you. (Example code to show the idea. BMS's version uses validation annotations instead.)</figcaption>
+  </figure>
+
+  <h3>Why BMS uses records for DTOs but classes for entities</h3>
+  <div class="two">
+    <div class="h"><h4>DTO → record</h4><ul class="ck">
+      <li>data that only moves through the code and never changes</li>
+      <li>value equality is what you want</li>
+      <li>Jackson can build a record through its constructor</li>
+    </ul></div>
+    <div><h4>Entity → class</h4><ul class="ck">
+      <li>JPA needs a no-arg constructor to build an object from a row</li>
+      <li>it changes over time (setters, dirty checking)</li>
+      <li>Hibernate creates subclasses as lazy-loading proxies, and records are final</li>
+      <li>equality should come from the id, not from every field</li>
+    </ul></div>
+  </div>
+
+  <h3>Immutability: why a shared mutable object is dangerous</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 230" role="img" aria-label="Mutable: two variables point to the same object, and a change through one is seen through the other. Immutable: a change creates a new object and the original stays the same.">
+      <text class="t" x="10" y="18">Mutable</text>
+      <rect class="b" x="10" y="40" width="110" height="34" rx="8"/><text class="m" x="65" y="62" text-anchor="middle">cart</text>
+      <rect class="b" x="10" y="120" width="110" height="34" rx="8"/><text class="m" x="65" y="142" text-anchor="middle">invoice</text>
+      <rect class="h" x="170" y="70" width="130" height="56" rx="10"/><text class="t" x="235" y="94" text-anchor="middle">Price</text><text class="m" x="235" y="114" text-anchor="middle">amount = 350</text>
+      <line class="ln" x1="120" y1="57" x2="166" y2="88" marker-end="url(#ar)"/>
+      <line class="ln" x1="120" y1="137" x2="166" y2="110" marker-end="url(#ar)"/>
+      <text class="m" x="10" y="186">cart.setAmount(0);</text>
+      <text class="no" x="10" y="210">✗ the invoice now says 0 too</text>
+
+      <text class="t" x="340" y="18">Immutable</text>
+      <rect class="b" x="340" y="40" width="110" height="34" rx="8"/><text class="m" x="395" y="62" text-anchor="middle">invoice</text>
+      <rect class="b" x="340" y="120" width="110" height="34" rx="8"/><text class="m" x="395" y="142" text-anchor="middle">cart</text>
+      <rect class="b" x="500" y="35" width="130" height="44" rx="10"/><text class="m" x="565" y="62" text-anchor="middle">Price(350)</text>
+      <rect class="h" x="500" y="115" width="130" height="44" rx="10"/><text class="m" x="565" y="142" text-anchor="middle">Price(0)  new</text>
+      <line class="ln" x1="450" y1="57" x2="496" y2="57" marker-end="url(#ar)"/>
+      <line class="ln" x1="450" y1="137" x2="496" y2="137" marker-end="url(#ar)"/>
+      <text class="m" x="340" y="186">cart = price.withAmount(0);</text>
+      <text class="ok" x="340" y="210">✓ the invoice still says 350</text>
+    </svg>
+    <figcaption>With immutable objects, nobody can change something you're holding. That's why they're safe to share between threads (Lesson 2's singleton problem), safe as <code>HashMap</code> keys, and safe to cache. <code>String</code>, <code>Integer</code>, <code>LocalDateTime</code>, <code>BigDecimal</code> and records are all immutable.</figcaption>
+  </figure>
+
+  <h3><code>final</code> is not the same as immutable</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 170" role="img" aria-label="A final variable always points to the same list, but the list's contents can still change. List.copyOf creates a list whose contents can't change.">
+      <rect class="b" x="10" y="30" width="170" height="40" rx="8"/><text class="m" x="95" y="55" text-anchor="middle">final List seats</text>
+      <line class="la" x1="180" y1="50" x2="246" y2="50" marker-end="url(#aa)"/>
+      <text class="s" x="213" y="40" text-anchor="middle">fixed arrow</text>
+      <rect class="b" x="250" y="20" width="230" height="60" rx="10"/>
+      <text class="m" x="265" y="46">[1, 2, 3]</text>
+      <text class="no" x="265" y="68">seats.add(4) still works ✗</text>
+      <rect class="b" x="10" y="110" width="170" height="40" rx="8"/><text class="m" x="95" y="135" text-anchor="middle">List.copyOf(seats)</text>
+      <line class="ln" x1="180" y1="130" x2="246" y2="130" marker-end="url(#ar)"/>
+      <rect class="h" x="250" y="100" width="230" height="60" rx="10"/>
+      <text class="m" x="265" y="126">[1, 2, 3]  locked</text>
+      <text class="ok" x="265" y="148">add() → exception ✓</text>
+      <text class="s" x="500" y="50">final = the arrow</text>
+      <text class="s" x="500" y="66">can't be moved</text>
+      <text class="s" x="500" y="130">immutable = the box</text>
+      <text class="s" x="500" y="146">can't be changed</text>
+    </svg>
+    <figcaption>A record with a <code>List</code> component is only <b>shallowly</b> immutable: the field can't point elsewhere, but the list can still change. Copy it with <code>List.copyOf()</code> in the compact constructor to make it <b>deeply</b> immutable. Also note: <code>Collections.unmodifiableList(x)</code> is only a read-only <i>view</i>, so changes to <code>x</code> still show through it.</figcaption>
+  </figure>
+
+  <h3>Optional: a box that may be empty</h3>
+  <figure class="scroll">
+    <svg class="dg" viewBox="0 0 640 170" role="img" aria-label="An Optional is either a box holding one value or an empty box; methods like map and orElseThrow act differently on each.">
+      <rect class="h" x="10" y="20" width="200" height="56" rx="10"/><text class="m" x="110" y="44" text-anchor="middle">Optional.of(screen)</text><text class="s" x="110" y="64" text-anchor="middle">present: holds one value</text>
+      <rect class="g d" x="10" y="100" width="200" height="56" rx="10"/><text class="m" x="110" y="124" text-anchor="middle">Optional.empty()</text><text class="s" x="110" y="144" text-anchor="middle">empty: nothing inside</text>
+      <line class="ln" x1="210" y1="48" x2="266" y2="48" marker-end="url(#ar)"/>
+      <line class="ln" x1="210" y1="128" x2="266" y2="128" marker-end="url(#ar)"/>
+      <text class="m" x="276" y="44">.map(ScreenResponse::from)</text>
+      <text class="s" x="276" y="62">runs the function → box of ScreenResponse</text>
+      <text class="m" x="276" y="124">.map(ScreenResponse::from)</text>
+      <text class="s" x="276" y="142">skipped → still empty</text>
+      <text class="ok" x="500" y="44">.orElseThrow()</text><text class="s" x="500" y="62">→ gives the value</text>
+      <text class="no" x="500" y="124">.orElseThrow()</text><text class="s" x="500" y="142">→ throws 404 exception</text>
+    </svg>
+    <figcaption>A method returning <code>Optional&lt;Screen&gt;</code> tells callers "this might not exist, handle it". A method returning a plain <code>Screen</code> that might be <code>null</code> hides that, and the caller finds out with a <code>NullPointerException</code>.</figcaption>
+  </figure>
+
+  <h3>Step by step: BMS's <code>TheatreService.findScreen</code>, both ways</h3>
+  <figure>
+    <pre>return screenRepository.findById(id)
+        .map(ScreenResponse::from)
+        .orElseThrow(() -> new ScreenNotFoundException(id));</pre>
+    <ol class="story">
+      <li class="ph">Case A: screen 3 exists</li>
+      <li><div class="sh"><span class="who db">Postgres</span><code>SELECT … FROM screens WHERE id = 3</code> → 1 row</div></li>
+      <li><div class="sh"><span class="who">Spring Data</span>wraps the entity: <code>Optional[Screen@3]</code></div></li>
+      <li><div class="sh"><span class="who me">your code</span><code>.map(ScreenResponse::from)</code> calls <code>ScreenResponse.from(screen)</code> → <code>Optional[ScreenResponse]</code></div><p><code>map</code> runs only when there's a value, and puts the result back in a box.</p></li>
+      <li><div class="sh"><span class="who me">your code</span><code>.orElseThrow(...)</code> opens the box and returns the <code>ScreenResponse</code></div><p>The lambda <code>() -&gt; new ScreenNotFoundException(id)</code> is <b>never called</b>. No exception object is even created.</p></li>
+      <li class="ph">Case B: screen 99 doesn't exist</li>
+      <li><div class="sh"><span class="who db">Postgres</span>0 rows</div></li>
+      <li><div class="sh"><span class="who">Spring Data</span>returns <code>Optional.empty()</code>, never <code>null</code></div></li>
+      <li><div class="sh"><span class="who me">your code</span><code>.map(...)</code> sees an empty box and skips the function</div></li>
+      <li><div class="sh"><span class="who bad">orElseThrow</span>calls the lambda, gets a <code>ScreenNotFoundException(99)</code> and throws it</div><p>→ <code>GlobalExceptionHandler</code> → 404 (Lesson 3's error path).</p></li>
+    </ol>
+  </figure>
+
+  <h3>Optional rules that interviewers ask about</h3>
+  <div class="two">
+    <div><h4>Do</h4><ul class="ck">
+      <li><span class="y">✓</span> use as a <b>return type</b> for "might not be found"</li>
+      <li><span class="y">✓</span> chain: <code>map</code>, <code>filter</code>, <code>orElseThrow</code>, <code>ifPresent</code></li>
+      <li><span class="y">✓</span> <code>orElseGet(() -&gt; expensive())</code> for a costly default</li>
+      <li><span class="y">✓</span> return <code>Optional.empty()</code>, never <code>null</code></li>
+    </ul></div>
+    <div><h4>Don't</h4><ul class="ck">
+      <li><span class="n">✗</span> call <code>.get()</code> without checking. It throws if empty</li>
+      <li><span class="n">✗</span> use it for fields, method parameters or collections (return an empty list instead)</li>
+      <li><span class="n">✗</span> <code>orElse(expensive())</code>: the argument <b>always</b> runs, even when a value is present</li>
+      <li><span class="n">✗</span> write <code>if (opt.isPresent()) opt.get()</code>: that's just a null check in disguise</li>
+    </ul></div>
+  </div>
+
+  <h3>Lambdas: passing behaviour as a value</h3>
+  <div class="two">
+    <div>
+      <h4>Before Java 8: anonymous class</h4>
+      <pre>shows.sort(new Comparator&lt;Show&gt;() {
+    @Override
+    public int compare(Show a, Show b) {
+        return a.getStartTime()
+                .compareTo(b.getStartTime());
+    }
+});</pre>
+    </div>
+    <div class="h">
+      <h4>With a lambda, then a method reference</h4>
+      <pre>shows.sort((a, b) -&gt;
+    a.getStartTime().compareTo(b.getStartTime()));
+
+shows.sort(Comparator.comparing(Show::getStartTime));</pre>
+    </div>
+  </div>
+  <figure style="margin-top:14px">
+    <div class="flow">
+      <div class="st"><code>(a, b)</code><small>parameters, types inferred</small></div><span class="ar">→</span>
+      <div class="st"><code>-&gt;</code><small>"goes to"</small></div><span class="ar">→</span>
+      <div class="st h"><code>a.getStartTime().compareTo(…)</code><small>body: one expression, or a { block } with return</small></div>
+    </div>
+    <figcaption>A lambda is a short way to implement an interface that has exactly <b>one abstract method</b> (a <b>functional interface</b>). Java works out which interface from where you use it: <code>sort</code> expects a <code>Comparator</code>, so this lambda becomes a Comparator.</figcaption>
+  </figure>
+
+  <h3>The functional interfaces you'll meet everywhere (<code>java.util.function</code>)</h3>
+  <figure>
+    <div class="gl" style="margin-top:0">
+      <div><b>Function&lt;T,R&gt;</b><i>T → R · apply()</i><p>Transform: <code>ScreenResponse::from</code> in <code>.map()</code>.</p></div>
+      <div><b>Predicate&lt;T&gt;</b><i>T → boolean · test()</i><p>Yes/no check: <code>existing -&gt; !existing.getId().equals(ownId)</code> in <code>.filter()</code>.</p></div>
+      <div><b>Supplier&lt;T&gt;</b><i>() → T · get()</i><p>Produce on demand: <code>() -&gt; new ScreenNotFoundException(id)</code> in <code>orElseThrow</code>.</p></div>
+      <div><b>Consumer&lt;T&gt;</b><i>T → nothing · accept()</i><p>Do something with it: <code>existing -&gt; { throw … }</code> in <code>.ifPresent()</code>.</p></div>
+      <div><b>BiFunction&lt;T,U,R&gt;</b><i>(T, U) → R</i><p>Two inputs, one output.</p></div>
+      <div><b>UnaryOperator&lt;T&gt; / BinaryOperator&lt;T&gt;</b><i>T → T · (T, T) → T</i><p>Same type in and out: <code>String::strip</code>, <code>Integer::sum</code>.</p></div>
+      <div><b>Runnable</b><i>() → nothing · run()</i><p>Just run some code, e.g. on another thread.</p></div>
+      <div><b>Comparator&lt;T&gt;</b><i>(T, T) → int · compare()</i><p>Ordering: negative, zero or positive.</p></div>
+    </div>
+    <figcaption>Learn these by their <b>shape</b> (what goes in, what comes out) rather than by name. Any interface with one abstract method works with lambdas. <code>@FunctionalInterface</code> just makes the compiler check that.</figcaption>
+  </figure>
+
+  <h3>Captured variables must be "effectively final"</h3>
+  <div class="two">
+    <div class="h"><h4>Works</h4><pre>Long id = 99L;
+repo.findById(id)
+    .orElseThrow(() -&gt; new NotFound(id));
+// id is never reassigned → effectively final</pre></div>
+    <div><h4>Compile error</h4><pre>int count = 0;
+seats.forEach(s -&gt; count++);
+// ✗ "variable used in lambda should be
+//    final or effectively final"</pre></div>
+  </div>
+  <p class="cap">The lambda keeps a <b>copy</b> of the value. If the variable could change later, the copy and the original would disagree, so Java forbids reassigning it. To count or collect, use streams (<code>.count()</code>, <code>.collect()</code>) instead of mutating outer variables.</p>
+
+  <h3>Method references: four kinds</h3>
+  <figure class="scroll">
+    <table style="width:100%;border-collapse:collapse;font-size:15px" class="stack">
+      <thead><tr><th style="text-align:left;padding:8px">Kind</th><th style="text-align:left;padding:8px">Method reference</th><th style="text-align:left;padding:8px">Same as lambda</th><th style="text-align:left;padding:8px">Where in BMS</th></tr></thead>
+      <tbody>
+        <tr><td style="padding:8px;border-top:1px solid var(--line)">Static method</td><td style="padding:8px;border-top:1px solid var(--line)"><code>ScreenResponse::from</code></td><td style="padding:8px;border-top:1px solid var(--line)"><code>s -&gt; ScreenResponse.from(s)</code></td><td style="padding:8px;border-top:1px solid var(--line)">TheatreService</td></tr>
+        <tr><td style="padding:8px;border-top:1px solid var(--line)">Instance method of the argument</td><td style="padding:8px;border-top:1px solid var(--line)"><code>Seat::getRowLabel</code></td><td style="padding:8px;border-top:1px solid var(--line)"><code>seat -&gt; seat.getRowLabel()</code></td><td style="padding:8px;border-top:1px solid var(--line)">SeatService groupingBy</td></tr>
+        <tr><td style="padding:8px;border-top:1px solid var(--line)">Instance method of a specific object</td><td style="padding:8px;border-top:1px solid var(--line)"><code>System.out::println</code></td><td style="padding:8px;border-top:1px solid var(--line)"><code>x -&gt; System.out.println(x)</code></td><td style="padding:8px;border-top:1px solid var(--line)">debugging</td></tr>
+        <tr><td style="padding:8px;border-top:1px solid var(--line)">Constructor</td><td style="padding:8px;border-top:1px solid var(--line)"><code>LinkedHashMap::new</code></td><td style="padding:8px;border-top:1px solid var(--line)"><code>() -&gt; new LinkedHashMap&lt;&gt;()</code></td><td style="padding:8px;border-top:1px solid var(--line)">SeatService groupingBy</td></tr>
+      </tbody>
+    </table>
+    <figcaption>A method reference is a lambda that only calls one existing method. Use it when it reads better. Keep the lambda when you need extra logic.</figcaption>
+  </figure>
+
+  <h3>Step by step: what Java does with a lambda</h3>
+  <figure>
+    <ol class="story">
+      <li><div class="sh"><span class="who">compiler</span>sees <code>.orElseThrow(() -&gt; new ScreenNotFoundException(id))</code></div><p><code>orElseThrow</code> expects a <code>Supplier</code>. That's the <b>target type</b>, and it decides what the lambda means.</p></li>
+      <li><div class="sh"><span class="who">compiler</span>checks the shape: no parameters, returns an exception → matches <code>Supplier.get()</code></div><p>A shape mismatch is a compile error, so lambdas are fully type-checked.</p></li>
+      <li><div class="sh"><span class="who">compiler</span>moves the body into a hidden private method and emits an <code>invokedynamic</code> instruction</div><p>Unlike anonymous classes, no extra <code>.class</code> file is written per lambda.</p></li>
+      <li><div class="sh"><span class="who">JVM</span>the first time that line runs, <code>LambdaMetafactory</code> creates a small class implementing <code>Supplier</code></div><p>Later runs reuse it. If the lambda captures <code>id</code>, each object made from that class carries a copy of <code>id</code>.</p></li>
+      <li><div class="sh"><span class="who me">your code</span><code>orElseThrow</code> calls <code>supplier.get()</code> only if the Optional is empty</div><p>This is the point of passing behaviour: <b>the caller decides whether and when it runs</b>. That's lazy evaluation.</p></li>
+    </ol>
+  </figure>
+
+  <div class="rem"><b>Remember</b><ul>
+    <li>Records = immutable data in one line. Use them for DTOs, not for JPA entities.</li>
+    <li><code>final</code> fixes the reference. Immutability fixes the contents. Copy collections to be safe.</li>
+    <li>Optional is for return values. Lambdas implement one-method interfaces. Learn the interfaces by their shape.</li>
+  </ul></div>
+
+  <div class="qs"><h3>Check yourself</h3>
+    <details><summary>Name five things a record generates for you.</summary><p>Private final fields, the canonical constructor, accessors, <code>equals</code>/<code>hashCode</code>, <code>toString</code>. The class is also final.</p></details>
+    <details><summary>Why can't <code>Movie</code> be a record?</summary><p>JPA needs a no-arg constructor and mutable fields (setters, dirty checking). Hibernate makes subclasses for lazy proxies, but records are final. Entity equality should be by id, while record equality compares every field.</p></details>
+    <details><summary><code>record Layout(List&lt;String&gt; rows)</code>: is it immutable?</summary><p>Only shallowly. Callers can still change the list. Fix: <code>rows = List.copyOf(rows);</code> in the compact constructor.</p></details>
+    <details><summary><code>opt.orElse(loadDefault())</code> vs <code>opt.orElseGet(() -&gt; loadDefault())</code>?</summary><p><code>orElse</code> always runs <code>loadDefault()</code>, even when a value is present. <code>orElseGet</code> runs it only when the Optional is empty.</p></details>
+    <details><summary>What makes an interface "functional"? Give 3 from <code>java.util.function</code> with their shapes.</summary><p>Exactly one abstract method. Function T→R, Predicate T→boolean, Supplier ()→T (also Consumer T→nothing).</p></details>
+    <details><summary>Rewrite <code>s -&gt; s.getSeatType()</code> as a method reference. Which kind is it?</summary><p><code>Seat::getSeatType</code>: an instance method of the argument (the "unbound" kind).</p></details>
+  </div>
+
+  <div class="gls"><h3>Keywords and full forms</h3>
+    <input class="glf" type="search" id="glf-5" placeholder="Filter keywords…" aria-label="Filter Lesson 5 keywords">
+    <div class="gl">
+      <div><b>Record</b><i>Java 16+</i><p>A class meant only for holding data: final fields, constructor, accessors, equals, hashCode and toString all generated.</p></div>
+      <div><b>Component</b><i>of a record</i><p>One of the values in the record header, e.g. <code>title</code> in <code>record MovieRequest(String title, …)</code>.</p></div>
+      <div><b>Canonical constructor</b><i></i><p>The constructor taking every component in order. Generated for you.</p></div>
+      <div><b>Compact constructor</b><i></i><p>A record constructor without a parameter list, used to validate or normalise before fields are set.</p></div>
+      <div><b>Accessor</b><i></i><p>A method that returns a field. Records use <code>title()</code>, JavaBeans use <code>getTitle()</code>.</p></div>
+      <div><b>equals / hashCode contract</b><i></i><p>Equal objects must have equal hash codes. Break this and HashMap/HashSet lose your objects.</p></div>
+      <div><b>Value equality vs identity</b><i><code>equals()</code> vs <code>==</code></i><p>Same contents vs same object in memory.</p></div>
+      <div><b>Value object</b><i></i><p>An object defined by its values, not by an identity (money, a date range). Usually immutable.</p></div>
+      <div><b>Boilerplate</b><i></i><p>Repetitive code with no real logic (getters, equals, toString…).</p></div>
+      <div><b>Lombok @Value / @Data</b><i></i><p>Annotations that generate that boilerplate for classes. Records made <code>@Value</code> mostly unnecessary.</p></div>
+      <div><b>Immutable</b><i></i><p>Its state can't change after construction.</p></div>
+      <div><b>Mutable</b><i></i><p>Its state can change (setters, <code>add()</code>).</p></div>
+      <div><b>final</b><i>keyword</i><p>On a variable/field: can't be reassigned. On a class: can't be subclassed. On a method: can't be overridden.</p></div>
+      <div><b>Shallow vs deep immutability</b><i></i><p>Fields can't be reassigned, vs nothing reachable from the object can change.</p></div>
+      <div><b>Defensive copy</b><i></i><p>Copying input (e.g. <code>List.copyOf</code>) so outside code can't change your internal state later.</p></div>
+      <div><b>List.of / List.copyOf</b><i></i><p>Create truly unmodifiable lists. Changing them throws <code>UnsupportedOperationException</code>. No nulls allowed.</p></div>
+      <div><b>Unmodifiable view</b><i>Collections.unmodifiableList</i><p>A read-only wrapper. Changes to the original list still show through it.</p></div>
+      <div><b>String pool</b><i></i><p>The JVM reuses identical string literals. That's only safe because String is immutable.</p></div>
+      <div><b>NPE</b><i>NullPointerException</i><p>Thrown when you call a method on <code>null</code>. Optional exists to make "no value" explicit instead.</p></div>
+      <div><b>Optional&lt;T&gt;</b><i>Java 8+</i><p>A container that holds one value or nothing. Mainly used as a return type.</p></div>
+      <div><b>Optional.of / ofNullable / empty</b><i></i><p>Wrap a non-null value (null → NPE) / wrap something that may be null / an empty box.</p></div>
+      <div><b>map / flatMap / filter</b><i>on Optional</i><p>Transform the value if present / transform with a function that itself returns Optional / keep it only if a condition holds.</p></div>
+      <div><b>orElse / orElseGet / orElseThrow</b><i></i><p>Default value (always evaluated) / default from a Supplier (lazy) / throw if empty.</p></div>
+      <div><b>ifPresent / ifPresentOrElse</b><i></i><p>Run a Consumer if there's a value (or else run something else).</p></div>
+      <div><b>Lambda expression</b><i>Java 8+</i><p>An anonymous function: <code>(params) -&gt; body</code>, used to implement a functional interface.</p></div>
+      <div><b>Functional interface</b><i>also SAM type</i><p>An interface with exactly one abstract method, so a lambda can implement it.</p></div>
+      <div><b>SAM</b><i>Single Abstract Method</i><p>The rule that makes an interface usable with lambdas.</p></div>
+      <div><b>@FunctionalInterface</b><i></i><p>Optional annotation. The compiler errors if the interface has more than one abstract method.</p></div>
+      <div><b>Function · Predicate · Supplier · Consumer</b><i>java.util.function</i><p>T→R · T→boolean · ()→T · T→nothing.</p></div>
+      <div><b>BiFunction · UnaryOperator · BinaryOperator</b><i></i><p>(T,U)→R · T→T · (T,T)→T.</p></div>
+      <div><b>Runnable / Callable</b><i>java.lang / java.util.concurrent</i><p>()→nothing / ()→T (and may throw). Used for running tasks on threads.</p></div>
+      <div><b>Comparator</b><i></i><p>Defines an order. <code>Comparator.comparing(Show::getStartTime)</code> builds one from a key.</p></div>
+      <div><b>Anonymous class</b><i></i><p>A class defined and created inline with no name. The pre-Java-8 way to pass behaviour.</p></div>
+      <div><b>Target type</b><i></i><p>The type the context expects (e.g. a Supplier parameter). It decides what a lambda becomes.</p></div>
+      <div><b>Type inference</b><i></i><p>The compiler works out types you didn't write, e.g. lambda parameter types, or <code>var</code>.</p></div>
+      <div><b>Effectively final</b><i></i><p>A variable that's never reassigned after it's set. Only these can be used inside lambdas.</p></div>
+      <div><b>Capture / closure</b><i></i><p>A lambda keeping a copy of a variable from the surrounding code.</p></div>
+      <div><b>Method reference</b><i><code>Class::method</code></i><p>Shorthand for a lambda that only calls one method. Four kinds: static, bound, unbound, constructor.</p></div>
+      <div><b>Higher-order function</b><i></i><p>A function that takes or returns a function, e.g. <code>map</code>, <code>filter</code>, <code>orElseThrow</code>.</p></div>
+      <div><b>Lazy evaluation</b><i></i><p>Code runs only when its result is needed (orElseGet, orElseThrow's supplier).</p></div>
+      <div><b>invokedynamic</b><i>JVM instruction</i><p>Lets the JVM decide at first run how to link a call. Used to create lambda objects efficiently.</p></div>
+      <div><b>LambdaMetafactory</b><i></i><p>The JDK class that generates the implementation class for a lambda at runtime.</p></div>
+      <div><b>Stream</b><i>java.util.stream, covered later</i><p>A pipeline that passes items one by one through <code>map</code>/<code>filter</code>/<code>collect</code>. It's where lambdas get used most.</p></div>
+    </div>
+  </div>
+</section>
+
+<p class="next">More lessons will be added here as we cover them.</p>
+</div></main>
+
+<script>
+{
+  const sq = document.getElementById('sq');
+  let s = '';
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 10; c++) {
+    const i = r * 10 + c;
+    s += `<rect class="${i < 53 ? 'busy' : 'free'}" x="${226 + c * 23}" y="${56 + r * 26}" width="18" height="18" rx="3"/>`;
+  }
+  sq.innerHTML = s;
+
+  for (const f of document.querySelectorAll('.glf')) {
+    f.addEventListener('input', () => {
+      const q = f.value.trim().toLowerCase();
+      for (const d of f.nextElementSibling.children) d.hidden = q !== '' && !d.textContent.toLowerCase().includes(q);
+    });
+  }
+
+  const ids = ['lesson-1', 'lesson-2', 'lesson-3', 'lesson-4', 'lesson-5'];
+  const show = () => {
+    const h = location.hash.slice(1);
+    const cur = ids.includes(h) ? h : ids[ids.length - 1];
+    for (const id of ids) document.getElementById(id).classList.toggle('on', id === cur);
+    for (const a of document.querySelectorAll('nav a')) {
+      if (a.dataset.l === cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+  };
+  addEventListener('hashchange', () => { show(); scrollTo(0, 0); });
+  show();
+}
+</script>
+</body>
+</html>

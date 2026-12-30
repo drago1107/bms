@@ -36,7 +36,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
 | 8 | Pagination, Redis cache, tests, OpenAPI, Docker | |
-| 9 | AI booking assistant (Spring AI, tool calls) | |
+| 9 | AI booking assistant (Spring AI, tool calls) + an MCP server exposing BMS tools (search shows, seat map, book) to any AI client like Claude | |
 
 **Why this order:** each stage needs the one before it. You can't lock seats (5) before seats exist (4), and seats need a real database (3). Concepts are learned when the project needs them, not as theory up front.
 
