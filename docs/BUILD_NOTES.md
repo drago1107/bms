@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 4C: prices per seat type (30 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 4D: time zones per theatre (31 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 **Contents:**
@@ -20,7 +20,8 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 14 | Stage 4A | theatres + screens, data migration, transactional DDL, streams |
 | 15 | Stage 4B | seat layouts, enum `STRING`, SEQUENCE ids + JDBC batching, JPQL, `groupingBy` |
 | 16 | Stage 4C | prices per seat type, `@ElementCollection` map, collection snapshots, migration safety check |
-| 17 | Next | |
+| 17 | Stage 4D | theatre time zones, local time + zone vs instant, DST gaps, `Clock` bean |
+| 18 | Next | |
 
 ---
 
@@ -32,7 +33,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
-| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C) ✅, time zones (4D), Bookings (4E); streams | in progress |
+| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C) ✅, time zones (4D) ✅, Bookings (4E); streams | in progress |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
@@ -2047,12 +2048,163 @@ Scratch copy also: screen without a layout → `409`; empty `prices` or old `"pr
 
 ---
 
-## 17. Next
+## 17. Stage 4D: Time zones per theatre (done 31 Dec 2026, commit `0737e00`)
+
+**Goal:** `startTime: 2027-01-10T21:30` means "21:30 **at the theatre**". With a theatre in New York, two "21:30" shows are 10.5 hours apart. Each theatre now has a time zone, so every show maps to an exact moment.
+
+### 17.1 The bug this fixes
+
+`@Future` on a `LocalDateTime` compares it with "now" **in the server's time zone**.
+- **Tested** with the 4C code at 20:46 IST (10:16 in New York): a New York show at 12:00 today, 2 hours away there → `400 "startTime must be in the future"`. Wrongly rejected, because the server (IST) thought it was 20:46.
+- The other direction (17.8 Q1): a server on AWS in **UTC** at 23:00 IST thinks it's 17:30, so it **accepts** a PVR show for 21:30 today, which started 1.5 hours ago.
+- **Lesson:** never use the server's default time zone for business rules.
+
+### 17.2 How to store a future show's time
+
+| Option | Good | Bad |
+|---|---|---|
+| **Local time + the theatre's zone** ✅ | "21:30 at PVR" stays 21:30 even if a country changes its clock rules | to get the exact moment, combine with the zone |
+| Exact moment only (UTC, `timestamptz` / `Instant`) | easy to sort and compare worldwide | if the rules change after saving, the stored moment shows the wrong local time (17.8 Q2) |
+| Both | fast for both kinds of query | two columns to keep in sync |
+
+**Rule of thumb:** future, human-scheduled events (shows, meetings, flights) → local time + zone. Things that already happened (payments, logs, "booked at") → exact moment in UTC. Bookings (4E) will use the second.
+
+**[Topic: storing date-times: local + zone vs instant, `timestamptz`, tz database updates]**
+
+### 17.3 Zone names, not offsets or abbreviations
+
+[V6__theatre_time_zones.sql](../src/main/resources/db/migration/V6__theatre_time_zones.sql):
+```sql
+ALTER TABLE theatres ADD COLUMN zone_id VARCHAR(50) NOT NULL DEFAULT 'Asia/Kolkata';
+ALTER TABLE theatres ALTER COLUMN zone_id DROP DEFAULT;
+```
+- The default fills your 3 existing theatres; dropping it forces every new theatre to state its zone.
+- **Postgres 11+ adds a column with a constant default instantly** (no table rewrite): the safe version of 14.8 Q4's "add a NOT NULL column" problem.
+- No backup: V6 only adds a column.
+
+**Only IANA region names** like `Asia/Kolkata`, `America/New_York` (checked with `ZoneId.getAvailableZoneIds()`, ~600 names):
+
+| Input | Why rejected |
+|---|---|
+| `IST` | means India, Israel **and** Ireland Standard Time; Java knows it only as a short alias |
+| `+05:30` | a fixed **offset**: no daylight-saving rules (New York is −05:00 in winter, −04:00 in summer) |
+| `India/Delhi` | looks right, but the real name is `Asia/Kolkata` (names are `Continent/City`, the zone's biggest city) |
+| `asia/kolkata` | names are case-sensitive |
+
+- `ZoneId.of("+05:30")` alone would accept offsets, so the list is checked first.
+- Hibernate maps `java.time.ZoneId` to a text column by itself (no converter); `ddl-auto=validate` accepted it.
+- **Breaking change:** `zoneId` is required in `POST` and `PUT /theatres`. `PUT` replaces the whole theatre, so leaving it out is a 400, not "keep the old value". An India-only app might default to `Asia/Kolkata`; being explicit avoids silently wrong times.
+
+### 17.4 Daylight saving: times that don't exist, or exist twice
+
+India has no daylight saving; New York does.
+
+| Local time in New York | What happens | Our answer |
+|---|---|---|
+| 14 Mar 2027 02:30 | clocks jump 01:59 → 03:00: **never happens** | `400 "does not exist in America/New_York: the clocks jump forward that night"` |
+| 7 Nov 2027 01:30 | clocks go back 01:59 → 01:00: **happens twice** | `400 "happens twice ... pick another time"` |
+| 14 Mar 2027 02:30 at PVR | Kolkata never shifts | `201` |
+
+```java
+List<ZoneOffset> offsets = zone.getRules().getValidOffsets(start);   // 0 = gap, 2 = overlap, 1 = normal
+```
+Without the gap check, `atZone` would quietly **move** 02:30 to 03:30, and the show would start an hour late without anyone noticing.
+
+**[Topic: DST gaps and overlaps, ZoneRules]**
+
+### 17.5 "In the future" in the theatre's zone, with an injected `Clock`
+
+[TimeConfig](../src/main/java/com/lakshya/bms/config/TimeConfig.java):
+```java
+@Configuration
+public class TimeConfig {
+    @Bean
+    public Clock clock() { return Clock.systemUTC(); }
+}
+```
+[ShowService.checkStartTime](../src/main/java/com/lakshya/bms/service/ShowService.java):
+```java
+if (!start.atZone(zone).toInstant().isAfter(clock.instant())) → 400 "has already passed at Cinepolis (Asia/Kolkata)"
+```
+- **`@Configuration` + `@Bean`**: register an object Spring should manage when you can't put `@Component` on its class (`Clock` is from the JDK). Any constructor asking for a `Clock` gets this one.
+- **Why a `Clock` and not `Instant.now()`:** "now" becomes replaceable. Tests (Stage 8) can use `Clock.fixed(...)` to check "a show 1 minute ago is rejected" without depending on when the test runs.
+- **UTC**: the same answer on your Mac or a server anywhere.
+- `@Future` removed from `ShowRequest`; the check is a `BadRequestException`, so batches prefix it (`shows[0]: ...`).
+
+**[Topic: @Configuration and @Bean, injecting a Clock, testable time]**
+
+### 17.6 The response gets the exact moment
+
+```json
+"startTime":"2027-01-10T21:30:00", "zoneId":"Asia/Kolkata", "startsAt":"2027-01-10T21:30:00+05:30"
+```
+`startsAt` is an `OffsetDateTime` (local time + the offset that applies then). Any client can convert it to its user's time.
+
+**Sorting across zones needs the exact moment.** In SQL, `start_time AT TIME ZONE zone_id` gives it (scratch, shown in UTC):
+
+| Show | Local | Zone | Exact moment (UTC) |
+|---|---|---|---|
+| AMC 11 | 30 Dec 12:00 | New York | 30 Dec 17:00 |
+| PVR 7 | 10 Jan 21:30 | Kolkata | 10 Jan **16:00** |
+| AMC 9 | 10 Jan 21:30 | New York | 11 Jan **02:30** |
+
+- Sorting by `start_time` makes 7 and 9 a tie; really PVR is 10.5 hours earlier.
+- *Tradeoff:* "shows in the next 2 hours, worldwide" must compute that expression for every row, so an index on `start_time` can't help. If that query matters, store the exact moment too.
+- Our lists are per movie and the clash check is per screen (one zone), so local time works for now.
+
+### 17.7 Verified results (31 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Pasted vs tested code | same, except a leftover `import ...Future;` (removed before commit) |
+| Startup | V6 applied; all 3 theatres `zoneId: "Asia/Kolkata"` |
+| `GET /shows/7` | `"startsAt":"2027-01-10T21:30:00+05:30"` |
+| `zoneId` `IST`, `+05:30`, `India/Delhi` | `400` each, nothing saved |
+| AMC Empire 25, New York | theatre 4 (`America/New_York`), screen 5, 10 CLASSIC seats |
+| Show at 21:30 on 10 Jan at AMC | `201`, show 9, `"startsAt":"2027-01-10T21:30:00-05:00"`: same local time as show 7, 10.5 hours later |
+| 14 Mar 2027 02:30 at AMC | `400 "... does not exist in America/New_York ..."` |
+| `T` = New York now + 2 h = `2026-12-30T17:00` | AMC `201` (show 10); Cinepolis `400 "has already passed at Cinepolis (Asia/Kolkata)"` (already 31 Dec 01:xx in India). The old `@Future` code would have rejected the AMC one too |
+| `GET /movies/1/shows` | 1, 7, 9 for the 21:30 tie: by luck (17.8 Q3) |
+
+Scratch copy also: `asia/kolkata` → `400`; missing `zoneId` on POST and PUT → `400`; 7 Nov 01:30 in New York → `400 "happens twice"`; 14 Mar 02:30 at PVR → `201`; batch with a past time → `400 "shows[0]: ..."`.
+
+### 17.8 Quiz answers (Stage 4D): 1.5 of 4
+
+**Q1. Old `@Future`, server in UTC, 23:00 IST, PVR show for 21:30 today?** → "accepted, AWS thinks it's 17:30". ✅ And that's the bug: in India the show started 1.5 hours ago. The new check converts with the theatre's zone (16:00 UTC < now 17:30 UTC) → 400.
+
+**Q2. PVR show stored as the exact UTC moment, then India adopts daylight saving?** → "it will be correct". ❌
+- Stored 16:00 UTC = 21:30 under the old rule (+05:30). Under the new summer rule (+06:30) the app shows **22:30**; people arrive an hour late.
+- With local time + zone it stays "21:30 at PVR", and only `startsAt` changes (`+06:30`). Correct.
+- Countries really do change rules at short notice (Egypt, Mexico, Kazakhstan…); Java and Postgres ship tz database updates for it.
+
+**Q3. Sort by `start_time`: PVR's or AMC's 21:30 first?** → "whichever is earlier by moment should come first; not sure we sort by UTC". ½ (right principle).
+- We sort by **local** time, so they **tie**. On your app: 1, 7, 9, which is **luck**: Postgres promises no order between tied rows.
+- Real order: PVR (16:00 UTC) then AMC (02:30 UTC next day).
+- Fixes: sort by `start_time AT TIME ZONE zone_id` (or store the moment) for the real order; always add a tiebreaker (`ORDER BY start_time, id`) for a stable one.
+
+**Q4. Why can't the database stop `'Mars/Olympus'` like it stops `'GOLD'`?** → "because it's not a valid time zone". ❌ (true, but not why).
+- `CHECK (seat_type IN (...))` works for **3 fixed values we own**. Zones are ~600 names that change with tz updates, and Java and Postgres each have their **own copy** (versions can differ).
+- A `CHECK` can't run a subquery (`IN (SELECT name FROM pg_timezone_names)` isn't allowed).
+- Options: check in Java ✅; a lookup table + FK (you maintain it); a trigger that tries `now() AT TIME ZONE zone_id` (ties you to Postgres's tz version).
+- Lesson: the database enforces simple, stable rules; rules that depend on changing outside data often live in the app.
+
+**New topics (Stage 4D):**
+- [ ] Storing date-times: local + zone vs UTC instant; `timestamptz`
+- [ ] IANA tz database, zone names vs offsets vs abbreviations; tz updates
+- [ ] DST gaps and overlaps; `ZoneRules.getValidOffsets`
+- [ ] Injecting a `Clock`; `@Configuration` + `@Bean`
+- [ ] `AT TIME ZONE` in Postgres; sorting across zones
+- [ ] Stable sorting: tiebreakers in `ORDER BY`
+- [ ] Adding a column with a default (instant since Postgres 11)
+
+---
+
+## 18. Next
 
 1. ~~Stage 3: PostgreSQL, JPA, Flyway, `@Transactional`~~ ✅ (`998a7d7`, `da988ee`, `bf3b066`)
 2. ~~Stage 4A: theatres and screens~~ ✅ (`8977c0c`)
 3. ~~Stage 4B: seat layouts~~ ✅ (`96775d7`)
 4. ~~Stage 4C: prices per seat type~~ ✅ (`c214954`)
-5. **Stage 4D: time zones per theatre**: a show's time is "21:30 at that theatre"; store the theatre's zone so the exact moment is known (for "shows starting in the next 2 hours", reminders, and theatres in different countries).
-6. Then 4E (bookings).
-7. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5) and double seat booking with an exclusion constraint or locking; Stage 8 makes `./mvnw test` run without your database (Testcontainers) and adds pagination (16.6); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
+5. ~~Stage 4D: time zones per theatre~~ ✅ (`0737e00`)
+6. **Stage 4E: bookings**: book seats for a show, with the price copied at booking time and `booked_at` as a UTC moment; a seat can be booked only once per show.
+7. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5, double booking) with constraints and locking; Stage 8 adds Testcontainers, pagination (16.6) and a fixed `Clock` in tests (17.5); a tiebreaker for show sorting (17.8 Q3); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
