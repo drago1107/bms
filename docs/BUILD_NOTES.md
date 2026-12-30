@@ -1,7 +1,7 @@
 # BMS build notes: what we built, step by step, and why
 
 A BookMyShow-style backend in Java + Spring Boot, built to learn backend engineering.
-This file covers everything up to **Stage 4D: time zones per theatre (31 Dec 2026)**. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
+This file covers everything up to **Stage 4E: bookings (31 Dec 2026)**, the end of Stage 4. Each step says **what**, **why**, **how** and the **tradeoffs**, with links to the code.
 Words in **[Topic: ...]** are things worth learning separately.
 
 **Contents:**
@@ -21,7 +21,8 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 15 | Stage 4B | seat layouts, enum `STRING`, SEQUENCE ids + JDBC batching, JPQL, `groupingBy` |
 | 16 | Stage 4C | prices per seat type, `@ElementCollection` map, collection snapshots, migration safety check |
 | 17 | Stage 4D | theatre time zones, local time + zone vs instant, DST gaps, `Clock` bean |
-| 18 | Next | |
+| 18 | Stage 4E | bookings, unique seat per show, composite FK, price snapshot, `@OneToMany` cascade |
+| 19 | Next | |
 
 ---
 
@@ -33,7 +34,7 @@ Words in **[Topic: ...]** are things worth learning separately.
 | 2A | Movies CRUD with layers (in memory) | ✅ |
 | 2B | Request validation ✅, Shows API ✅, business rules (409s) ✅ | ✅ |
 | 3 | PostgreSQL + JPA + Flyway: Movies (3A) ✅, Shows with a foreign key (3B) ✅, `@Transactional` (3C) ✅ | ✅ |
-| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C) ✅, time zones (4D) ✅, Bookings (4E); streams | in progress |
+| 4 | Full domain: Theatre + Screen (4A) ✅, Seats (4B) ✅, prices per seat type (4C) ✅, time zones (4D) ✅, Bookings (4E) ✅; streams | ✅ |
 | 5 | Seat booking: transactions, concurrency, locking | |
 | 6 | Users + login: Spring Security + JWT | |
 | 7 | Mock payment + booking lifecycle | |
@@ -2199,12 +2200,180 @@ Scratch copy also: `asia/kolkata` → `400`; missing `zoneId` on POST and PUT �
 
 ---
 
-## 18. Next
+## 18. Stage 4E: Bookings (done 31 Dec 2026, commit `69a54e7`)
+
+**Goal:** customers pick seats for a show and pay a total. Three things must hold:
+1. **A seat is sold only once per show**, even if two people click "Book" at the same moment.
+2. **The price paid never changes**, even if the admin changes the show's prices later.
+3. **A booking is all or nothing**: three seats → all three, or none.
+
+### 18.1 The design
+
+```
+shows 1 ──< bookings 1 ──< booking_seats >── 1 seats
+```
+[V7__bookings.sql](../src/main/resources/db/migration/V7__bookings.sql):
+
+| Table | Columns | Notes |
+|---|---|---|
+| `bookings` | `id`, `show_id`, `customer_name`, `total_amount NUMERIC(9,2)`, `booked_at TIMESTAMPTZ` | `UNIQUE (id, show_id)` (target of the composite FK); index on `show_id` |
+| `booking_seats` | `id`, `booking_id`, `show_id` (copied), `seat_id`, `price NUMERIC(7,2)` | **`UNIQUE (show_id, seat_id)`**; composite FK `(booking_id, show_id)` → `bookings (id, show_id)` `ON DELETE CASCADE`; index on `booking_id` |
+
+| Decision | Why | Tradeoff / alternative |
+|---|---|---|
+| `booked_at` is `TIMESTAMPTZ` ↔ Java `Instant`, from the `Clock` | something that **already happened** → exact moment in UTC (17.2) | — (Hibernate mapped `Instant` to `timestamptz` by itself; `validate` accepted it) |
+| `total_amount` stored, though it could be summed | it's the **amount charged**; payments (Stage 7) will refer to it | a second copy of a fact; `addSeat` keeps it in step |
+| `total_amount NUMERIC(9,2)` | 10 seats × 99,999.99 = 999,999.90 → 7 digits + 2 decimals | — |
+| `bookings.show_id` has **no cascade** | a show with paid tickets must not disappear (10.2's reason for blocking) | admins can't delete such shows (cancelling comes in Stage 7) |
+| `booking_seats` cascades from `bookings` | seat rows are parts of a booking | — |
+| No index on `booking_seats.seat_id` | seats are never deleted, so that FK check never runs | — |
+| Seat ids in the request, not labels ("A-7") | the seat map gives ids; ids can't be misspelled | — |
+| `customerName` for now | users and login arrive in Stage 6 | — |
+
+**Not in 4E, on purpose:** cancelling (Stage 7, see 18.8 Q4), booking status and payment (Stage 7), seat holds and a friendly race message (Stage 5).
+
+### 18.2 The double-booking guarantee is a constraint, not Java
+
+```sql
+CONSTRAINT uq_booking_seats_show_seat UNIQUE (show_id, seat_id)
+```
+- **Tested with a real race** (scratch): a copy of the code with a 2-second pause after `checkNotBooked`, and two requests for C-4 and C-5 of show 8 at the same moment.
+  - Both passed the Java check (no seat rows existed yet).
+  - Ravi → `201`, booking 4.
+  - Asha → `409 "Request conflicts with existing data"`. The log: `duplicate key value violates unique constraint "uq_booking_seats_show_seat"`. Her **whole** booking rolled back: no booking row, no seat rows, only a gap in the ids (3).
+- **Compare with the show-clash race in 3C:** both requests got `201` and the data was wrong, because "no overlap in time" isn't a simple unique rule. Here it **is** a unique rule, so the database stops the race even though Java's check can't.
+- **The Java check still matters, for the message:** `"Seats A-2 are already booked for show 7"` vs the generic text the race loser gets. Stage 5 makes the race message friendly too.
+
+**[Topic: unique constraints as concurrency control; why a constraint beats a check]**
+
+### 18.3 Why `booking_seats` repeats `show_id`, and how it stays correct
+
+- `UNIQUE (show_id, seat_id)` can only use columns **in its own table**. `show_id` lives on `bookings`, so it's copied into `booking_seats` (**denormalization**: storing a fact twice).
+- **The risk with copies:** a seat row could say show 8 while its booking is for show 7.
+- **The fix, a composite foreign key:**
+  ```sql
+  FOREIGN KEY (booking_id, show_id) REFERENCES bookings (id, show_id)
+  ```
+  "This (booking, show) **pair** must exist in `bookings`", so the copy can't disagree. Its target needs a unique key on the same pair: `UNIQUE (id, show_id)` (unique anyway because `id` is, but Postgres needs it declared).
+- Tested with plain SQL: `Key (booking_id, show_id)=(1, 8) is not present in table "bookings"`.
+- "Is this seat on the show's screen?" is checked only in Java. More composite keys could enforce it, but seats never move between screens, so it isn't worth it.
+
+**[Topic: denormalization done safely, composite foreign keys]**
+
+### 18.4 The price is a snapshot
+
+- `booking_seats.price` copies `show_prices` at booking time; `booked_at` records the moment. **Record facts as they were; don't recompute them later.**
+- Tested on your app: booked A-1, A-2 (₹280) and L-1 (₹400) = 960 → changed CLASSIC to 999 → booking 1 still says 280, 280, 400 = **960**.
+
+### 18.5 `@OneToMany` + cascade (4C used `@ElementCollection`)
+
+[Booking.java](../src/main/java/com/lakshya/bms/entity/Booking.java):
+```java
+@OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
+private List<BookingSeat> seats = new ArrayList<>();
+
+public void addSeat(Seat seat, BigDecimal price) {
+    seats.add(new BookingSeat(this, seat, price));
+    totalAmount = totalAmount.add(price);
+}
+```
+- Booking seats point to real `Seat` rows and have their own columns → **entities** ([BookingSeat](../src/main/java/com/lakshya/bms/entity/BookingSeat.java)), not plain values (16.2's rule of thumb).
+- **`mappedBy = "booking"`**: `BookingSeat.booking` is the **owning side** (it owns the `booking_id` column). The list on `Booking` is only the reverse view; changing only the list wouldn't set the column.
+- **`cascade = ALL`**: `bookingRepository.save(booking)` also inserts the seats; no `BookingSeat` save call.
+- **`orphanRemoval`**: a seat taken out of the list is deleted.
+- **`addSeat` is the only way in**: it sets both sides and the total, so they can't drift apart. `BookingSeat`'s constructor is **package-private** (no `public`), so only classes in `entity` can create one. `getSeats()` returns an unmodifiable list.
+- SQL for a 3-seat booking: 3 reads (show + prices, `seats WHERE id IN (...)`, booked seat ids), then `insert into bookings` + 3 × `insert into booking_seats` (IDENTITY ids, so one at a time, which is fine for ≤ 10 seats).
+
+**[Topic: @OneToMany mappedBy, owning side, cascade, orphanRemoval, package-private constructors]**
+
+### 18.6 The rules and the code
+
+**[BookingService.create](../src/main/java/com/lakshya/bms/service/BookingService.java)**, in order:
+
+| Rule | Status | Example |
+|---|---|---|
+| Show exists | 404 | `Show not found with id 99` |
+| Show hasn't started (theatre's zone + `Clock`) | 409 | `Show 11 has already started; bookings are closed` |
+| No seat listed twice | 400 | `seatIds has the same seat more than once` |
+| Seats exist | 404 | `Seats not found with ids [999]` (a bad id in the body → 404, as decided in 14.6) |
+| Seats are on **this show's screen** | 400 | `Seats [52, 53] are not in Audi 2, PVR Orion Mall (where show 7 runs)` |
+| Seats not booked yet | 409 | `Seats A-2 are already booked for show 7` |
+| 1–10 seats, name required | 400 | validation |
+
+- **Duplicates:** `new HashSet<>(seatIds).size() < seatIds.size()` → a set drops duplicates, so a smaller set means something was listed twice.
+- **Missing seats:** `findAllById` silently skips unknown ids; compare counts, then collect the missing ones into a `TreeSet` (sorted) for the message.
+- **Wrong screen:** `seat.getScreen().getId()` on a lazy proxy runs no query (12.4).
+- `checkNotBooked` uses `select bs.seat.id from BookingSeat bs where bs.show.id = :showId`: selecting `bs.seat.id` reads the `seat_id` column directly, without joining `seats`.
+
+**Sorting in Java:** [Seat.DISPLAY_ORDER](../src/main/java/com/lakshya/bms/entity/Seat.java), the same order as `findLayout`'s `ORDER BY`, for seats already in memory:
+```java
+public static final Comparator<Seat> DISPLAY_ORDER = Comparator
+        .comparingInt((Seat seat) -> seat.getRowLabel().length())
+        .thenComparing(Seat::getRowLabel)
+        .thenComparingInt(Seat::getSeatNumber);
+```
+The ticket uses `Comparator.comparing(BookingSeat::getSeat, Seat.DISPLAY_ORDER)`: "compare booking seats by their seat, using that order". `Seat.getLabel()` gives `"A-7"`.
+
+**DTOs with nested records:** [BookingResponse](../src/main/java/com/lakshya/bms/dto/BookingResponse.java) (the ticket) holds `record BookedSeat(...)`; [ShowSeatMapResponse](../src/main/java/com/lakshya/bms/dto/ShowSeatMapResponse.java) holds `Row` and `SeatStatus`. A **nested record** keeps a small helper type next to the only place it's used.
+
+**[BookingController](../src/main/java/com/lakshya/bms/controller/BookingController.java):**
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `GET /shows/{id}/seats` | `200`: prices, `totalSeats`, `availableSeats`, every seat with `available` | `404` |
+| `POST /shows/{id}/bookings` | `201` + `Location: /bookings/{id}` + the ticket | 18.6 table |
+| `GET /bookings/{id}` | `200`: the ticket (one query: booking + show + movie + screen + theatre + seats) | `404` |
+
+**`ShowService.delete`** now refuses shows with bookings: `409 "Show 7 has 1 booking(s); it cannot be deleted"`. `ShowService` takes 7 dependencies now; a long constructor is a hint that a class does too much. Fine for now.
+
+### 18.7 Verified results (31 Dec 2026, on your app)
+
+| Check | Result |
+|---|---|
+| Pasted vs tested code | same (only the position of one import) |
+| Startup | V7 applied |
+| `GET /shows/7/seats` | 28 seats, 28 available, prices CLASSIC 280 / PRIME 400 / RECLINER 400 |
+| Book seats `[6, 1, 5]` for show 7 | `201`, `Location: /bookings/1`, seats A-1, A-2, L-1 (sorted), total `960.00`, `bookedAt "2026-12-30T21:04:50Z"` (UTC; 31 Dec 02:34 in India) while `startsAt` keeps `+05:30` |
+| Rahul: A-2 + B-1 for show 7 (sent twice) | `409 "Seats A-2 are already booked for show 7"`; B-1 not booked either (all or nothing) |
+| A-1 + A-2 for show 8 (same screen) | `201`, booking 2: seats are booked **per show** |
+| CLASSIC → 999, then `GET /bookings/1` | still 280, 280, 400 = 960 |
+| `DELETE /shows/7` | `409 "Show 7 has 1 booking(s); it cannot be deleted"` |
+| Plain-SQL second row for (show 7, seat 5) | `duplicate key value violates unique constraint "uq_booking_seats_show_seat"` |
+
+Scratch copy also: duplicate ids → `400`; empty / 11 seats → `400`; seat 999 → `404`; seats of another screen → `400`; a show started 10 minutes ago (inserted with SQL) → `409`; show 99 / booking 99 → `404`; the race (18.2); plain-SQL mismatched show → composite FK error; plain-SQL `DELETE` of a show with bookings → `still referenced from table "bookings"`.
+
+**Left over on your data:** show 7's CLASSIC price is 999 unless you set it back (bookings keep 280 either way).
+
+### 18.8 Quiz answers (Stage 4E): 4 of 4
+
+**Q1. Two people book the same seat at the same moment?** → "one gets the booking, one gets the error". ✅ In detail:
+- The first to insert its seat row wins (`201`).
+- The second insert **waits**: Postgres can't know yet whether the first transaction's key will really exist, so it blocks until that one commits or rolls back. Then it fails with the duplicate key → `409`.
+- Left in the database: only the winner's booking; the loser's whole transaction rolled back (only an id gap).
+
+**Q2. `UNIQUE (seat_id)` instead of `(show_id, seat_id)`?** → "a seat can be booked for many shows, so both columns are needed". ✅ With `seat_id` alone, A-1 could be sold once **ever**: Rahul's show-8 booking (a `201` above) would have been refused, and every future show on that screen.
+
+**Q3. No stored price; the ticket reads the current price?** → "prices change, that breaks the records". ✅ Booking 1 would turn into 999 + 999 + 400 = 2398 while the customer paid 960: wrong refunds, totals that disagree with payments, sales reports that change after the fact.
+
+**Q4. Cancelling: why does `UNIQUE (show_id, seat_id)` get in the way?** → "the old pair blocks a new row, so we need a status; updating the old row makes the data unreliable". ✅
+- The cancelled row `(7, A-1)` still exists, so re-selling A-1 hits the unique key.
+- Bad fix: reuse or update the old row → loses who had it and breaks refund records.
+- Good fix: a status on each seat row + a **partial unique index**: `CREATE UNIQUE INDEX ... ON booking_seats (show_id, seat_id) WHERE status = 'ACTIVE'`. Uniqueness applies only to active rows; cancelled rows stay as history.
+- The catch for Stage 7: the status lives on `bookings`, but a partial index sees only its own table, so `booking_seats` needs its own `status`, kept in step on cancel.
+
+**New topics (Stage 4E):**
+- [ ] Unique constraints as concurrency control; what a blocked insert waits for
+- [ ] Denormalization + composite foreign keys
+- [ ] Snapshots: store facts as they were (prices, times)
+- [ ] `@OneToMany` `mappedBy`, owning side, `cascade`, `orphanRemoval`
+- [ ] `Comparator.comparing(...).thenComparing(...)`; nested records
+- [ ] Partial unique indexes; soft delete vs history
+
+---
+
+## 19. Next
 
 1. ~~Stage 3: PostgreSQL, JPA, Flyway, `@Transactional`~~ ✅ (`998a7d7`, `da988ee`, `bf3b066`)
-2. ~~Stage 4A: theatres and screens~~ ✅ (`8977c0c`)
-3. ~~Stage 4B: seat layouts~~ ✅ (`96775d7`)
-4. ~~Stage 4C: prices per seat type~~ ✅ (`c214954`)
-5. ~~Stage 4D: time zones per theatre~~ ✅ (`0737e00`)
-6. **Stage 4E: bookings**: book seats for a show, with the price copied at booking time and `booked_at` as a UTC moment; a seat can be booked only once per show.
-7. Later: Stage 5 fixes the check-then-act races (show clash 13.8 Q4, seat layout 15.5, double booking) with constraints and locking; Stage 8 adds Testcontainers, pagination (16.6) and a fixed `Clock` in tests (17.5); a tiebreaker for show sorting (17.8 Q3); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
+2. ~~Stage 4: theatres + screens, seats, prices per seat type, time zones, bookings~~ ✅ (`8977c0c`, `96775d7`, `c214954`, `0737e00`, `69a54e7`)
+3. **Stage 5: concurrency.** A friendly message for the booking race (18.2); fix the show-clash race (13.8 Q4) and the seat-layout race (15.5); seat holds ("held for 10 minutes"); optimistic vs pessimistic locking; isolation levels in practice.
+4. Later: Stage 6 users + login; Stage 7 payment + booking lifecycle, cancelling with a partial unique index (18.8 Q4); Stage 8 Testcontainers, pagination (16.6), a fixed `Clock` in tests (17.5); a tiebreaker for show sorting (17.8 Q3); a clearer error for bad enum values (15.6 Q3); DELETE for theatres and screens.
