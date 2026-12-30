@@ -1,5 +1,7 @@
 package com.lakshya.bms.entity;
 
+import java.time.ZoneId;
+
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -15,11 +17,15 @@ public class Theatre {
     private String name;
     private String city;
 
+    // column zone_id. Hibernate stores a ZoneId as its name: "Asia/Kolkata"
+    private ZoneId zoneId;
+
     protected Theatre() {}   // for JPA
 
-    public Theatre(String name, String city) {
+    public Theatre(String name, String city, ZoneId zoneId) {
         this.name = name;
         this.city = city;
+        this.zoneId = zoneId;
     }
 
     public Long getId() { return id; }
@@ -29,4 +35,7 @@ public class Theatre {
 
     public String getCity() { return city; }
     public void setCity(String city) { this.city = city; }
+
+    public ZoneId getZoneId() { return zoneId; }
+    public void setZoneId(ZoneId zoneId) { this.zoneId = zoneId; }
 }

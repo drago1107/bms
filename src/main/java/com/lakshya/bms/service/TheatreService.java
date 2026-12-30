@@ -1,5 +1,6 @@
 package com.lakshya.bms.service;
 
+import java.time.ZoneId;
 import java.util.List;
 
 import org.springframework.data.domain.Sort;
@@ -15,6 +16,7 @@ import com.lakshya.bms.entity.Theatre;
 import com.lakshya.bms.exception.ConflictException;
 import com.lakshya.bms.exception.ScreenNotFoundException;
 import com.lakshya.bms.exception.TheatreNotFoundException;
+import com.lakshya.bms.exception.BadRequestException;
 import com.lakshya.bms.repository.ScreenRepository;
 import com.lakshya.bms.repository.TheatreRepository;
 
@@ -32,8 +34,9 @@ public class TheatreService {
     public TheatreResponse create(TheatreRequest request) {
         String name = request.name().strip();   // " PVR Orion Mall " -> "PVR Orion Mall"
         String city = request.city().strip();
+        ZoneId zone = toZone(request.zoneId());
         checkNameFree(name, city, null);
-        return TheatreResponse.from(theatreRepository.save(new Theatre(name, city)));
+        return TheatreResponse.from(theatreRepository.save(new Theatre(name, city, zone)));
     }
 
     // all theatres, or only one city's: GET /theatres?city=Bengaluru
@@ -55,9 +58,11 @@ public class TheatreService {
         Theatre theatre = findOrThrow(id);
         String name = request.name().strip();
         String city = request.city().strip();
+        ZoneId zone = toZone(request.zoneId());
         checkNameFree(name, city, id);   // renaming to its OWN name is fine, to another theatre's is not
         theatre.setName(name);
         theatre.setCity(city);
+        theatre.setZoneId(zone);
         return TheatreResponse.from(theatre);   // dirty checking writes the UPDATE at commit
     }
 
@@ -94,6 +99,17 @@ public class TheatreService {
                     throw new ConflictException("Theatre " + existing.getName() + " already exists in "
                             + existing.getCity() + " (id " + existing.getId() + ")");
                 });
+    }
+
+    // only real region names ("Asia/Kolkata"), not fixed offsets ("+05:30") or abbreviations ("IST"):
+    // a region knows its daylight-saving rules, an offset doesn't, and "IST" means 3 different zones
+    private static ZoneId toZone(String zoneId) {
+        String name = zoneId.strip();
+        if (!ZoneId.getAvailableZoneIds().contains(name)) {
+            throw new BadRequestException("zoneId must be a time zone name like Asia/Kolkata or America/New_York, not '"
+                    + name + "'");
+        }
+        return ZoneId.of(name);
     }
 
     private Theatre findOrThrow(Long id) {

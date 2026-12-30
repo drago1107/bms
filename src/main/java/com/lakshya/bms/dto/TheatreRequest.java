@@ -10,4 +10,9 @@ public record TheatreRequest(
 
         @NotBlank(message = "city is required")
         @Size(max = 50, message = "city must be at most 50 characters")
-        String city) {}
+        String city,
+
+        // an IANA time zone name, like "Asia/Kolkata" or "America/New_York" (checked in TheatreService)
+        @NotBlank(message = "zoneId is required")
+        @Size(max = 50, message = "zoneId must be at most 50 characters")
+        String zoneId) {}

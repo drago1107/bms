@@ -1,6 +1,9 @@
 package com.lakshya.bms.service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.EnumSet;
@@ -15,6 +18,7 @@ import com.lakshya.bms.dto.ShowResponse;
 import com.lakshya.bms.entity.Movie;
 import com.lakshya.bms.entity.Screen;
 import com.lakshya.bms.entity.Show;
+import com.lakshya.bms.entity.Theatre;
 import com.lakshya.bms.exception.ConflictException;
 import com.lakshya.bms.exception.MovieNotFoundException;
 import com.lakshya.bms.exception.ScreenNotFoundException;
@@ -34,15 +38,17 @@ public class ShowService {
     private final ScreenRepository screenRepository;
     private final SeatRepository seatRepository;
     private final ShowClashChecker clashChecker;
+    private final Clock clock;
 
     public ShowService(ShowRepository showRepository, MovieRepository movieRepository,
                        ScreenRepository screenRepository, SeatRepository seatRepository,
-                       ShowClashChecker clashChecker) {
+                       ShowClashChecker clashChecker, Clock clock) {
         this.showRepository = showRepository;
         this.movieRepository = movieRepository;
         this.screenRepository = screenRepository;
         this.seatRepository = seatRepository;
         this.clashChecker = clashChecker;
+        this.clock = clock;
     }
 
     @Transactional
@@ -109,12 +115,33 @@ public class ShowService {
         Screen screen = screenRepository.findWithTheatreById(request.screenId())   // rule: a show needs a real screen
                 .orElseThrow(() -> new ScreenNotFoundException(request.screenId()));
         LocalDateTime start = request.startTime();
+        checkStartTime(start, screen.getTheatre());   // rule: a real, future moment in the theatre's time zone
         LocalDateTime end = start.plusMinutes(movie.getDurationMinutes());
         checkPricesMatchSeats(screen, request.prices().keySet());   // rule: one price per seat type on the screen
         clashChecker.checkNewShow(screen, start, end);   // rule: no two shows at once on one screen
         return showRepository.save(new Show(movie, screen, start, request.prices()));
     }
 
+    // startTime is the theatre's local time. It must map to exactly ONE moment in its zone, and be in the future there
+    private void checkStartTime(LocalDateTime start, Theatre theatre) {
+        ZoneId zone = theatre.getZoneId();
+        List<ZoneOffset> offsets = zone.getRules().getValidOffsets(start);   // usually 1
+        if (offsets.isEmpty()) {
+            // daylight saving starts: e.g. in New York the clock jumps from 01:59 to 03:00
+            throw new BadRequestException("startTime " + start + " does not exist in " + zone
+                    + ": the clocks jump forward that night");
+        }
+        if (offsets.size() > 1) {
+            // daylight saving ends: 01:00-01:59 happens twice, so we can't tell which one is meant
+            throw new BadRequestException("startTime " + start + " happens twice in " + zone
+                    + ": the clocks go back that night, pick another time");
+        }
+        if (!start.atZone(zone).toInstant().isAfter(clock.instant())) {
+            throw new BadRequestException("startTime " + start + " has already passed at " + theatre.getName()
+                    + " (" + zone + ")");
+        }
+    }
+    
     // the prices must cover exactly the seat types this screen has: none missing, none extra
     private void checkPricesMatchSeats(Screen screen, Set<SeatType> priced) {
         String where = screen.getName() + ", " + screen.getTheatre().getName();

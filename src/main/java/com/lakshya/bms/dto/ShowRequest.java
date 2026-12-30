@@ -8,7 +8,6 @@ import com.lakshya.bms.entity.SeatType;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
-import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
@@ -16,8 +15,8 @@ public record ShowRequest(
         @NotNull(message = "screenId is required")
         Long screenId,
 
+        // the theatre's LOCAL time. "Is it in the future?" is checked in ShowService, in the theatre's time zone
         @NotNull(message = "startTime is required")
-        @Future(message = "startTime must be in the future")
         LocalDateTime startTime,
 
         // {"CLASSIC": 250, "PRIME": 350, "RECLINER": 600}: one price per seat type on the screen
