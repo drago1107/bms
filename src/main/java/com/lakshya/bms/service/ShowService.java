@@ -64,6 +64,14 @@ public class ShowService {
     @Transactional
     public List<ShowResponse> createBatch(Long movieId, List<ShowRequest> requests) {
         Movie movie = findMovieOrThrow(movieId);
+        // lock every screen of the batch BEFORE creating anything, smallest id first.
+        // If each batch locked screens in its own order, batch 1 (screens 1, 2) and batch 2 (screens 2, 1)
+        // could each hold one lock and wait for the other's forever: a deadlock
+        requests.stream()
+                .map(ShowRequest::screenId)
+                .distinct()
+                .sorted()
+                .forEach(this::lockScreen);
         List<ShowResponse> result = new ArrayList<>();
         for (int i = 0; i < requests.size(); i++) {
             try {
@@ -119,8 +127,9 @@ public class ShowService {
 
     // one show: find its screen, clash check, then insert. Used by create and createBatch
     private Show createShow(Movie movie, ShowRequest request) {
-        Screen screen = screenRepository.findWithTheatreById(request.screenId())   // rule: a show needs a real screen
-                .orElseThrow(() -> new ScreenNotFoundException(request.screenId()));
+        // rule: a show needs a real screen. Locked: another show for this screen waits until we commit,
+        // so its clash check sees our show (locking a row we already hold is instant)
+        Screen screen = lockScreen(request.screenId());
         LocalDateTime start = request.startTime();
         checkStartTime(start, screen.getTheatre());   // rule: a real, future moment in the theatre's time zone
         LocalDateTime end = start.plusMinutes(movie.getDurationMinutes());
@@ -169,6 +178,12 @@ public class ShowService {
         }
     }
 
+    // lock the screen row (see ScreenRepository.findAndLockById)
+    private Screen lockScreen(Long screenId) {
+        return screenRepository.findAndLockById(screenId)
+                .orElseThrow(() -> new ScreenNotFoundException(screenId));
+    }
+    
     private Movie findMovieOrThrow(Long movieId) {
         return movieRepository.findById(movieId)
                 .orElseThrow(() -> new MovieNotFoundException(movieId));

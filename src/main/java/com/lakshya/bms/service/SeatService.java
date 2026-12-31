@@ -39,7 +39,8 @@ public class SeatService {
     // create every seat of a screen in one go: all rows or none
     @Transactional
     public SeatMapResponse createLayout(Long screenId, SeatLayoutRequest request) {
-        Screen screen = screenRepository.findById(screenId)
+        // locked: a second layout request for this screen waits here until we commit, then sees our seats
+        Screen screen = screenRepository.findAndLockById(screenId)
                 .orElseThrow(() -> new ScreenNotFoundException(screenId));
         // rule: a layout is set once. Bookings will point to seats, so changing seats later needs its own design
         if (seatRepository.existsByScreenId(screenId)) {
