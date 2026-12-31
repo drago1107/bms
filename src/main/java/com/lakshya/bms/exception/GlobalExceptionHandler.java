@@ -14,10 +14,29 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import org.hibernate.exception.ConstraintViolationException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.lakshya.bms.dto.ErrorResponse;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    // database constraint -> what to tell the client when a request breaks it.
+    // These happen when two requests race: both pass the Java check, the database stops the second one
+    private static final Map<String, String> CONSTRAINT_MESSAGES = Map.of(
+            "uq_booking_seats_show_seat",
+            "One or more of these seats were just booked by someone else. Please pick your seats again.",
+            "uq_seats_screen_row_number",
+            "Another seat layout for this screen was saved at the same moment. Reload the seat map.",
+            "uq_theatres_name_city",
+            "A theatre with this name was just added in this city.",
+            "uq_screens_theatre_name",
+            "A screen with this name was just added to this theatre.");
 
     // any NotFoundException (movie, show, ...) becomes a 404
     @ExceptionHandler(NotFoundException.class)
@@ -34,7 +53,7 @@ public class GlobalExceptionHandler {
                 .badRequest()
                 .body(new ErrorResponse(400, ex.getMessage()));
     }
-    
+
     // valid request, but it clashes with existing data (overlapping show, movie still has shows)
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex) {
@@ -43,13 +62,33 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(409, ex.getMessage()));
     }
 
-    // the database refused the change (foreign key, CHECK, NOT NULL): the last safety net
-    // a generic message on purpose: never send SQL errors or table names to the client
+    // the database refused the change (unique key, foreign key, CHECK, NOT NULL): the last safety net.
+    // We look up WHICH constraint by its name and send our own message. Never send the SQL error itself:
+    // it shows table and column names, and the client can't do anything with it
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
+        String constraint = constraintName(ex);
+        String message = (constraint == null) ? null : CONSTRAINT_MESSAGES.get(constraint);
+        if (message == null) {
+            // a constraint we didn't expect to be hit: keep the details in OUR log, so someone can look at it
+            log.warn("Unmapped database constraint violation (constraint: {})", constraint, ex);
+            message = "Request conflicts with existing data";
+        } else {
+            log.info("Constraint {} stopped a conflicting request", constraint);
+        }
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
-                .body(new ErrorResponse(409, "Request conflicts with existing data"));
+                .body(new ErrorResponse(409, message));
+    }
+
+    // Spring's exception wraps Hibernate's, which knows the constraint name: walk down the "cause" chain to find it
+    private static String constraintName(Throwable ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {   // test the type AND name it in one step
+                return violation.getConstraintName();
+            }
+        }
+        return null;
     }
 
     // @Valid failed: collect every message for every bad field
